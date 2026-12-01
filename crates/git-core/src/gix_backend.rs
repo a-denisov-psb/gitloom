@@ -70,6 +70,29 @@ impl GixBackend {
         })
     }
 
+    /// Opens the repository whose working tree root is exactly `path`
+    /// (finding #60): a subfolder of a repository, or its `.git` folder, is
+    /// "not a repository", so the UI can offer the enclosing repository
+    /// instead of switching to it silently. A `.git` file (worktree,
+    /// submodule) is a root like a `.git` folder. Bare repositories give
+    /// [`Error::BareRepository`] as with [`GixBackend::discover`]; a folder
+    /// that cannot be read gives [`Error::Unreadable`].
+    pub fn open_root(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let not_a_repository = || match std::fs::read_dir(path) {
+            Err(e) => Error::Unreadable {
+                path: path.display().to_string(),
+                reason: e.to_string(),
+            },
+            Ok(_) => Error::NotARepository(path.display().to_string()),
+        };
+        match Self::discover(path) {
+            Ok(backend) if crate::locate::same_folder(&backend.root, path) => Ok(backend),
+            Ok(_) | Err(Error::NotARepository(_)) => Err(not_a_repository()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The repository is a partial clone (`extensions.partialClone` or a
     /// promisor remote); missing blobs can be fetched with `git`.
     pub fn is_partial_clone(&self) -> bool {
