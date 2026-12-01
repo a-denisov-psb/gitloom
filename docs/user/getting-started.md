@@ -15,7 +15,9 @@ Download the package for your system from the [releases page](https://github.com
 
 - Start screen (like GitKraken's New Tab): **Open a repo** (native folder dialog), a typed path below it, or a recent repository; Customize opens the Preferences or the identities; Resources open the user guide, the issue tracker and the release notes in the browser.
 - **Ctrl+O** opens the folder dialog, **Ctrl+Shift+O** the list of recent repositories.
-- From a terminal: `gitloom <path> [<path>...]` opens each path in its own tab. A subfolder opens its repository; an already open repository switches to its tab. On Windows the terminal returns to the prompt right away.
+- From a terminal: `gitloom <path> [<path>...]` opens each path in its own tab; an already open repository switches to its tab. On Windows the terminal returns to the prompt right away.
+
+**A folder that is not a repository.** The tab says "Not a Git repository" and offers **Initialize repository here…** (the "Start a local repo" dialog set to exactly that folder; its files stay, the new repository opens in the same tab) next to **Retry**. If the folder lies inside a repository (a subfolder, or the `.git` folder), Gitloom finds it in the background and adds "Repository found in …" with **Open <name>**; nothing opens before you click. A linked worktree or a submodule (a `.git` file) opens directly at its root.
 
 Gitloom remembers the open tabs, the active tab and the pane sizes and restores them on the next start. The start screen lists up to 20 recent repositories; a missing one can be removed from the list.
 
