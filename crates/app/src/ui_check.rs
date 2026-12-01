@@ -1141,6 +1141,53 @@ mod tests {
         }
     }
 
+    /// Finding #59: the selection fill of the left panel in every built-in
+    /// theme: one selected row, several, the selected checked-out branch
+    /// (`main`, which keeps its check) and a hovered selected row.
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ui_check_ref_selection() {
+        use git_core::RefKind::{LocalBranch, RemoteBranch, Tag};
+        use iced::keyboard::Modifiers;
+        let click = |app: &mut App, kind, name: &str, modifiers| {
+            let _ = app.update(Message::ModifiersChanged(modifiers));
+            let _ = app.update(Message::RefClicked {
+                name: name.into(),
+                kind,
+            });
+            let _ = app.update(Message::ModifiersChanged(Modifiers::empty()));
+        };
+        for def in crate::themes::all() {
+            let id = def.id.clone();
+            let mut app = crate::app::tests::sidebar_app();
+            app.settings.appearance.theme = crate::settings::ThemeChoice::theme(&id);
+            click(&mut app, RemoteBranch, "origin/develop", Modifiers::empty());
+            snapshot(&app, &format!("ref-selection-0-single-{id}"));
+            click(
+                &mut app,
+                LocalBranch,
+                "feature/sidebar-tree",
+                Modifiers::COMMAND,
+            );
+            click(&mut app, Tag, "v1.0.0-rc.2", Modifiers::COMMAND);
+            snapshot(&app, &format!("ref-selection-1-several-{id}"));
+            click(&mut app, LocalBranch, "main", Modifiers::COMMAND);
+            snapshot(&app, &format!("ref-selection-2-head-{id}"));
+            // The pointer on the selected tag; the plain row above it
+            // (origin/main) is not hovered.
+            let path = fresh_path(&format!("ref-selection-3-hover-{id}"));
+            let mut sim = simulator(&app);
+            let row = sim.find("v1.0.0-rc.2").unwrap();
+            let at = iced_test::selector::Bounded::bounds(&row).center();
+            sim.point_at(at);
+            let _ = sim.simulate(vec![iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+                position: at,
+            })]);
+            let snap = sim.snapshot(&app.theme()).unwrap();
+            assert!(snap.matches_image(&path).unwrap());
+        }
+    }
+
     /// Palette settings entries and a deep link (M12-12): "toggle"
     /// filtered, then Preferences → General with "Default branch name"
     /// highlighted; dark and light.
