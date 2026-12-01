@@ -1,7 +1,9 @@
 //! Multi-selection in the left panel and bulk delete (M12-11): rows of
-//! LOCAL, REMOTE, GITFLOW and TAGS. Click selects one row, Ctrl+click
-//! toggles, Shift+click selects the range from the anchor in visible order.
-//! Pure; the sidebar draws the selection, `App::update` runs the plan.
+//! LOCAL, REMOTE, GITFLOW and TAGS. Like a file explorer (finding #59):
+//! click selects one row, Ctrl+click toggles, Shift+click selects the
+//! range from the anchor in visible order; the graph jumps to the clicked
+//! row whenever it ends up selected. Pure; the sidebar draws the
+//! selection, `App::update` runs the plan.
 
 use git_core::RefKind;
 
@@ -17,9 +19,12 @@ pub struct RefSelection {
 }
 
 impl RefSelection {
-    /// A click on `key`; `order` is the visible order of the rows.
-    pub fn click(&mut self, key: RefKey, order: &[RefKey], toggle: bool, range: bool) {
+    /// A click on `key`; `order` is the visible order of the rows. Returns
+    /// whether `key` is selected afterwards: the graph jumps to it then,
+    /// not when Ctrl+click removed it (finding #59).
+    pub fn click(&mut self, key: RefKey, order: &[RefKey], toggle: bool, range: bool) -> bool {
         if range {
+            // The anchor stays: the last row clicked without Shift.
             let anchor = self.anchor.clone().unwrap_or_else(|| key.clone());
             let position = |k: &RefKey| order.iter().position(|o| o == k);
             match (position(&anchor), position(&key)) {
@@ -30,19 +35,27 @@ impl RefSelection {
                 _ => self.items = vec![key],
             }
             self.anchor = Some(anchor);
-            return;
+            return true;
         }
-        if toggle {
+        let selected = if toggle {
             match self.items.iter().position(|k| *k == key) {
                 Some(index) => {
                     self.items.remove(index);
+                    false
                 }
-                None => self.items.push(key.clone()),
+                None => {
+                    self.items.push(key.clone());
+                    true
+                }
             }
         } else {
             self.items = vec![key.clone()];
-        }
+            true
+        };
+        // Like a file explorer, a Ctrl+click that removes the row still
+        // moves the anchor there.
         self.anchor = Some(key);
+        selected
     }
 
     pub fn clear(&mut self) {
@@ -189,15 +202,75 @@ mod tests {
         key(RefKind::LocalBranch, name)
     }
 
-    #[test]
-    fn click_toggle_range_and_visibility() {
-        let order = vec![
+    fn order() -> Vec<RefKey> {
+        vec![
             local("a"),
             local("b"),
             local("c"),
             key(RefKind::RemoteBranch, "origin/a"),
             key(RefKind::Tag, "v1"),
-        ];
+        ]
+    }
+
+    /// Finding #59: a click replaces the selection with the clicked row,
+    /// which stays selected (and is jumped to) even when it is the only one.
+    #[test]
+    fn click_replaces_the_selection() {
+        let order = order();
+        let mut selection = RefSelection::default();
+        assert!(selection.click(local("b"), &order, false, false));
+        assert_eq!(selection.items, [local("b")]);
+        assert_eq!(selection.anchor, Some(local("b")));
+        selection.click(local("c"), &order, true, false);
+        assert!(selection.click(key(RefKind::Tag, "v1"), &order, false, false));
+        assert_eq!(selection.items, [key(RefKind::Tag, "v1")]);
+        // A click on the only selected row keeps it selected.
+        assert!(selection.click(key(RefKind::Tag, "v1"), &order, false, false));
+        assert_eq!(selection.items, [key(RefKind::Tag, "v1")]);
+    }
+
+    /// Ctrl+click adds (jump) or removes (no jump) a row; removing the last
+    /// one leaves nothing selected; the anchor follows every Ctrl+click.
+    #[test]
+    fn ctrl_click_toggles_and_moves_the_anchor() {
+        let order = order();
+        let mut selection = RefSelection::default();
+        assert!(selection.click(local("a"), &order, true, false));
+        assert!(selection.click(local("c"), &order, true, false));
+        assert_eq!(selection.items, [local("a"), local("c")]);
+        assert_eq!(selection.anchor, Some(local("c")));
+        assert!(!selection.click(local("a"), &order, true, false));
+        assert_eq!(selection.items, [local("c")]);
+        assert_eq!(selection.anchor, Some(local("a")));
+        // Removing the last selected row.
+        assert!(!selection.click(local("c"), &order, true, false));
+        assert!(selection.items.is_empty());
+        assert_eq!(selection.anchor, Some(local("c")));
+        // Shift+click after a removal ranges from the removed row.
+        assert!(selection.click(key(RefKind::Tag, "v1"), &order, false, true));
+        assert_eq!(selection.items, order[2..].to_vec());
+    }
+
+    /// Shift+click selects from the anchor (the last plain or Ctrl click)
+    /// to the clicked row and keeps the anchor; without an anchor only the
+    /// clicked row.
+    #[test]
+    fn shift_click_ranges_from_the_anchor() {
+        let order = order();
+        let mut selection = RefSelection::default();
+        assert!(selection.click(local("b"), &order, false, true));
+        assert_eq!(selection.items, [local("b")]);
+        selection.click(local("a"), &order, true, false);
+        assert!(selection.click(local("c"), &order, false, true));
+        assert_eq!(selection.items, order[..3].to_vec());
+        assert_eq!(selection.anchor, Some(local("a")));
+        assert!(selection.click(local("b"), &order, false, true));
+        assert_eq!(selection.items, order[..2].to_vec());
+    }
+
+    #[test]
+    fn click_toggle_range_and_visibility() {
+        let order = order();
         let mut selection = RefSelection::default();
         selection.click(local("b"), &order, false, false);
         assert_eq!(selection.items, [local("b")]);

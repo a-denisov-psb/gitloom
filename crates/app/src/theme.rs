@@ -538,6 +538,42 @@ fn start_button_alpha_for(p: &ThemePalette, status: button::Status) -> f32 {
         .unwrap_or(0.1)
 }
 
+/// Fills of selected rows in the left panel (finding #59): idle and
+/// hovered. A neutral step beyond the hover color (the hover color moved
+/// further towards the text), so a selection reads as a stronger hover
+/// and differs in hue from the accent-tinted highlight of the checked-out
+/// branch. Where the theme leaves no room for that step (Dusk: hover and
+/// the checked-out highlight are both grey and close to the text's 4.5:1
+/// limit) the hover color tinted with the accent instead. Hover lifts the
+/// fill a little further towards the text; both fills keep the text at
+/// 4.5:1 or more (darkened or lightened where needed).
+pub fn ref_selection_fills(p: &ThemePalette) -> (Color, Color) {
+    let lift = |c: Color| mix(c, p.text, 0.08);
+    let fit = |mut c: Color| {
+        for _ in 0..20 {
+            if contrast(p.text, lift(c)) >= 4.5 {
+                break;
+            }
+            // Darker by scaling (keeps the hue of an accent tint), lighter
+            // towards the background.
+            c = if luminance(p.text) > luminance(c) {
+                Color::from_rgb(c.r * 0.92, c.g * 0.92, c.b * 0.92)
+            } else {
+                mix(c, p.bg_graph, 0.1)
+            };
+        }
+        c
+    };
+    let neutral = fit(mix(p.bg_hover, p.text, 0.18));
+    let stands_out = |other: Color| contrast(neutral, other) >= 1.15;
+    let fill = if stands_out(p.bg_hover) && stands_out(p.bg_selected) {
+        neutral
+    } else {
+        fit(mix(p.bg_hover, p.accent, 0.5))
+    };
+    (fill, lift(fill))
+}
+
 /// Fill of a start screen button (M15-07, calmer than the solid accent of
 /// M11-12): the accent at 25 / 35 / 45 % alpha (see
 /// [`start_button_alpha_for`]).
@@ -574,6 +610,28 @@ fn button_style(background: Option<Color>, text_color: Color) -> button::Style {
         text_color,
         border: Border::default().rounded(3),
         ..button::Style::default()
+    }
+}
+
+/// Branch and tag rows of the left panel (finding #59): selected rows get
+/// [`ref_selection_fills`] (lifted on hover), also the checked-out branch,
+/// which keeps its check; otherwise the checked-out highlight or a plain
+/// row.
+pub fn ref_row(selected: bool, head: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        if !selected {
+            return list_item(head)(theme, status);
+        }
+        let p = palette(theme);
+        let (idle, hovered) = ref_selection_fills(&p);
+        let background = match status {
+            button::Status::Hovered | button::Status::Pressed => hovered,
+            button::Status::Active | button::Status::Disabled => idle,
+        };
+        button::Style {
+            border: Border::default(),
+            ..button_style(Some(background), p.text)
+        }
     }
 }
 
