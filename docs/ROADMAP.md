@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7v); 1.0.0 is released from `develop` when the maintainer asks.
+**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7w); 1.0.0 is released from `develop` when the maintainer asks.
 
 Single release line (ADR-042): everything from M7 on ships with **1.0.0**. Milestones end without a release; Claude Code continues with the next planned milestone. 1.0.0 (M6-15) is released from `develop` after M20 and the maintainer's full run of `docs/RELEASE-CHECKLIST.md`, only when the maintainer asks.
 
@@ -154,6 +154,8 @@ Files of a commit and entries of the file history open in the external editor in
 Preferences → External tools has no hard-coded editor and tool presets any more: the user builds a list of tools (name plus commands for opening, diffing and merging) and picks one entry for each purpose, and a fresh installation has exactly one entry, VS Code, which can be edited, deleted and restored. Details: [`milestones/M20-tool-list.md`](milestones/M20-tool-list.md).
 
 Finding #58 (planning update 19, branch `fix/edit-exclusive-commits`, on `develop`): message and author of a commit can only be changed when no other local branch and no tag contains it (`EditBlock::SharedWith`, ADR-051 amendment); the notes "<ref> keeps the old commit" are gone; a stash whose base commit is no longer in the history is drawn without a line. Checklist 7u.
+
+Finding #60 (maintainer's planning update 20 / "Fund #59", renumbered to planning update 21 and finding #60 because those numbers were already used by the left panel selection fix; branch `fix/not-a-repo-recovery`, on `develop`): "Not a Git repository" is no longer a dead end (ADR-044). Next to "Retry" the message offers "Initialize repository here…" (the init dialog with name and folder set to exactly the folder; `InitOptions::existing_folder` keeps its files and writes README/`.gitignore` only where none exist; the repository opens in the same tab); `git_core::locate::enclosing_repository` searches in the background from the folder up to the drive root (`.git` folder or file; lexical walk, at most 256 folders) and adds "Repository found in <path>" with a primary "Open <name>" (same tab, or focus of the tab that already has it; never automatic). Deviation: only a working tree root opens now (`GixBackend::open_root`): a subfolder shows this message instead of opening its repository silently (M1 behavior), otherwise the subfolder case of the plan could not occur. Missing or unreadable folders (new `Error::Unreadable`) and dubious ownership keep their own messages. Checklist 7w.
 
 Finding #59 (planning update 20, branch `fix/ref-selection-click`, on `develop`): a click on a branch or tag row in the left panel selects it visibly and jumps in one state; Ctrl+click and Shift+click extend the selection and jump to the added or clicked row; selected rows have their own fill. Checklist 7v.
 

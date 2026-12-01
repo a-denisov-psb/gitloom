@@ -1211,6 +1211,50 @@ mod tests {
         }
     }
 
+    /// Finding #60: "Not a Git repository" while the search runs (init and
+    /// Retry), with the enclosing repository found, and a missing folder
+    /// (its own error without the buttons); dark and light. The buttons are
+    /// clicked in the simulator.
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ui_check_not_a_repository() {
+        use crate::app::{ParentSearch, TabState};
+        for (light, theme) in [(false, "dark"), (true, "light")] {
+            let mut app = crate::app::tests::staging_app(&[], &[]);
+            app.settings.appearance.theme = if light {
+                crate::settings::ThemeChoice::theme("light")
+            } else {
+                crate::settings::ThemeChoice::theme("dusk")
+            };
+            let path = std::path::PathBuf::from("/home/me/dev/gitloom/crates/app");
+            let failed = |search: Option<ParentSearch>, error: &str| TabState::Failed {
+                path: path.clone(),
+                error: error.into(),
+                parent_search: search,
+            };
+            let not_a_repo = "Not a Git repository: /home/me/dev/gitloom/crates/app";
+            app.tabs[0].state = failed(Some(ParentSearch::Running), not_a_repo);
+            snapshot(&app, &format!("not-a-repo-searching-{theme}"));
+            app.tabs[0].state = failed(
+                Some(ParentSearch::Found("/home/me/dev/gitloom".into())),
+                not_a_repo,
+            );
+            snapshot(&app, &format!("not-a-repo-found-{theme}"));
+            for label in ["Open gitloom", "Initialize repository here…", "Retry"] {
+                let mut ui = simulator(&app);
+                assert!(ui.click(label).is_ok(), "{label}");
+                assert!(
+                    !ui.into_messages().collect::<Vec<_>>().is_empty(),
+                    "{label}"
+                );
+            }
+            app.tabs[0].state = failed(None, "Not found: /home/me/dev/missing");
+            snapshot(&app, &format!("not-a-repo-other-error-{theme}"));
+            let mut ui = simulator(&app);
+            assert!(ui.click("Initialize repository here…").is_err());
+        }
+    }
+
     /// M12-14: the trust screen of a repository Git refuses, and the start
     /// screen with a WSL badge in the recent list; dark and light.
     #[test]
@@ -1228,6 +1272,7 @@ mod tests {
                 path: "/srv/shared/project".into(),
                 error: "fatal: detected dubious ownership in repository at '/srv/shared/project'"
                     .into(),
+                parent_search: None,
             };
             snapshot(&app, &format!("trust-{theme}"));
             let (mut start, _) = App::new(Vec::new(), None);

@@ -1,7 +1,7 @@
 //! "Clone a repository" dialog (M10-02): state and validation. No I/O here;
 //! the target folder is checked by the clone itself in the background.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::app::TabId;
 
@@ -188,6 +188,9 @@ pub struct InitDialog {
     pub gitignore: Option<String>,
     pub error: Option<String>,
     pub running: bool,
+    /// "Initialize repository here…" (finding #60): the existing folder
+    /// that may keep its files, as long as name and folder still point to it.
+    pub here: Option<PathBuf>,
 }
 
 /// Label of "no template" in the `.gitignore` choice.
@@ -205,6 +208,24 @@ impl InitDialog {
             gitignore: None,
             error: None,
             running: false,
+            here: None,
+        }
+    }
+
+    /// The dialog for the folder of a "Not a Git repository" tab (finding
+    /// #60): name and folder are prefilled so that the path is exactly
+    /// `folder` (no subfolder is created).
+    pub fn here(tab: TabId, folder: &Path) -> Self {
+        let name = folder.file_name().map(|n| n.to_string_lossy().into_owned());
+        match (folder.parent(), name) {
+            (Some(parent), Some(name)) => {
+                let mut dialog = Self::new(tab, parent.display().to_string());
+                dialog.name = name;
+                dialog.here = dialog.full_path();
+                dialog
+            }
+            // A drive root has no name: choose one, it becomes a subfolder.
+            _ => Self::new(tab, folder.display().to_string()),
         }
     }
 
@@ -247,6 +268,7 @@ impl InitDialog {
             branch: self.branch.trim().to_owned(),
             readme: self.readme,
             gitignore: self.gitignore.clone(),
+            existing_folder: self.here.is_some() && self.here == self.full_path(),
         }
     }
 }
@@ -277,5 +299,24 @@ mod init_tests {
         assert_eq!(options.branch, "dev");
         assert!(options.readme);
         assert_eq!(options.gitignore.as_deref(), Some("Rust"));
+        assert!(!options.existing_folder);
+    }
+
+    #[test]
+    fn here_prefills_exactly_the_folder() {
+        let folder = PathBuf::from("/work/dev/test");
+        let mut d = InitDialog::here(TabId::for_tests(1), &folder);
+        assert_eq!((d.name.as_str(), d.parent.as_str()), ("test", "/work/dev"));
+        assert_eq!(d.full_path(), Some(folder));
+        assert_eq!(d.problem(), None);
+        assert!(d.options().existing_folder);
+        // Another name is a new folder again: it must be empty.
+        d.name = "other".into();
+        assert!(!d.options().existing_folder);
+        let root = InitDialog::here(TabId::for_tests(1), std::path::Path::new("/"));
+        assert_eq!(
+            (root.name.as_str(), root.parent.as_str(), root.here),
+            ("", "/", None)
+        );
     }
 }

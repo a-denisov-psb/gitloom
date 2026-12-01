@@ -284,3 +284,96 @@ fn bare_repository_is_rejected() {
         result.err()
     );
 }
+
+/// Finding #60: only the working tree root opens; a subfolder is "not a
+/// repository" (the UI offers the enclosing repository instead).
+#[test]
+fn open_root_refuses_a_subfolder() {
+    let repo = TestRepo::new();
+    repo.commit("deep/nested/file.txt", "x\n", "Nested");
+    let backend = GixBackend::open_root(repo.path()).unwrap();
+    assert_eq!(backend.name(), "repo");
+    for folder in ["deep/nested", ".git"] {
+        let result = GixBackend::open_root(repo.path().join(folder));
+        assert!(
+            matches!(result, Err(Error::NotARepository(_))),
+            "{folder}: {:?}",
+            result.err()
+        );
+    }
+}
+
+#[test]
+fn open_root_errors_other_than_not_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = GixBackend::open_root(dir.path().join("missing"));
+    assert!(
+        matches!(missing, Err(Error::NotFound(_))),
+        "{:?}",
+        missing.err()
+    );
+    let plain = GixBackend::open_root(dir.path());
+    assert!(
+        matches!(plain, Err(Error::NotARepository(_))),
+        "{:?}",
+        plain.err()
+    );
+    let bare = TestRepo::new_bare();
+    let result = GixBackend::open_root(bare.path().join(".git"));
+    assert!(
+        matches!(result, Err(Error::BareRepository(_))),
+        "{:?}",
+        result.err()
+    );
+}
+
+/// A linked worktree (`.git` file) opens at its root.
+#[test]
+fn open_root_opens_a_linked_worktree() {
+    let repo = TestRepo::new();
+    repo.commit("a.txt", "a\n", "First");
+    let worktree = repo.path().parent().unwrap().join("linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "side",
+        worktree.to_str().unwrap(),
+    ]);
+    assert!(worktree.join(".git").is_file());
+    let backend = GixBackend::open_root(&worktree).unwrap();
+    assert_eq!(backend.name(), "linked");
+    std::fs::create_dir_all(worktree.join("sub")).unwrap();
+    assert!(matches!(
+        GixBackend::open_root(worktree.join("sub")),
+        Err(Error::NotARepository(_))
+    ));
+    assert_eq!(
+        git_core::locate::enclosing_repository(&worktree.join("sub"))
+            .map(|p| p.canonicalize().unwrap()),
+        Some(worktree.canonicalize().unwrap())
+    );
+}
+
+/// A folder without read permission is its own error (Unix; root can read
+/// everything, so the check is skipped there).
+#[cfg(unix)]
+#[test]
+fn open_root_unreadable_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(&locked).is_ok();
+    let result = GixBackend::open_root(&locked);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !readable {
+        assert!(
+            matches!(result, Err(Error::Unreadable { .. })),
+            "{:?}",
+            result.err()
+        );
+    }
+}

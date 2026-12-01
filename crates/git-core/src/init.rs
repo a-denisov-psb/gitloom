@@ -52,6 +52,11 @@ pub struct InitOptions {
     pub readme: bool,
     /// Name of a bundled `.gitignore` template.
     pub gitignore: Option<String>,
+    /// "Initialize repository here…" (finding #60): `target` may be an
+    /// existing folder with files. They are kept and stay untracked;
+    /// `README.md` and `.gitignore` are only written where none exist. A
+    /// folder that already holds `.git` is refused.
+    pub existing_folder: bool,
 }
 
 /// How the new repository was left.
@@ -65,9 +70,9 @@ pub enum InitOutcome {
     NoIdentity,
 }
 
-/// Creates a repository in `target` (which must not exist or be empty),
-/// named `name` in the README. A folder that did not exist before is
-/// removed again if `git init` fails.
+/// Creates a repository in `target` (which must not exist or be empty,
+/// unless [`InitOptions::existing_folder`]), named `name` in the README. A
+/// folder that did not exist before is removed again if `git init` fails.
 pub fn init(target: &Path, name: &str, options: &InitOptions) -> Result<InitOutcome> {
     init_with(CliBackend::new(target), target, name, options)
 }
@@ -80,7 +85,12 @@ pub fn init_with(
     name: &str,
     options: &InitOptions,
 ) -> Result<InitOutcome> {
-    if let Some(problem) = crate::clone::target_problem(target) {
+    let problem = if options.existing_folder {
+        existing_folder_problem(target)
+    } else {
+        crate::clone::target_problem(target)
+    };
+    if let Some(problem) = problem {
         return Err(Error::Backend(problem));
     }
     let branch = options.branch.trim();
@@ -97,11 +107,15 @@ pub fn init_with(
         return Err(error);
     }
     let mut files = Vec::new();
-    if options.readme {
+    // An existing file of the folder is never overwritten.
+    let free = |file: &str| {
+        !options.existing_folder || std::fs::symlink_metadata(target.join(file)).is_err()
+    };
+    if options.readme && free("README.md") {
         write(target, "README.md", &format!("# {}\n", name.trim()))?;
         files.push("README.md".to_owned());
     }
-    if let Some(template) = &options.gitignore {
+    if let Some(template) = options.gitignore.as_ref().filter(|_| free(".gitignore")) {
         let content = gitignore_template(template)
             .ok_or_else(|| Error::NotFound(format!(".gitignore template {template}")))?;
         write(target, ".gitignore", content)?;
@@ -116,6 +130,23 @@ pub fn init_with(
     git.stage(&files)?;
     git.commit("Initial commit", false)?;
     Ok(InitOutcome::Committed)
+}
+
+/// Why "Initialize repository here…" cannot use `target` (no problem for
+/// a folder that does not exist yet: it is created).
+fn existing_folder_problem(target: &Path) -> Option<String> {
+    if !target.exists() {
+        return None;
+    }
+    if !target.is_dir() {
+        return Some(format!("{} exists and is not a folder", target.display()));
+    }
+    if std::fs::symlink_metadata(target.join(".git")).is_ok() {
+        return Some(format!("{} already contains .git", target.display()));
+    }
+    std::fs::read_dir(target)
+        .err()
+        .map(|e| format!("{} cannot be read: {e}", target.display()))
 }
 
 fn write(root: &Path, file: &str, content: &str) -> Result<()> {

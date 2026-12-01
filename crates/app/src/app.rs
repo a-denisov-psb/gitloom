@@ -213,9 +213,62 @@ impl TabId {
 
 pub enum TabState {
     Start,
-    Loading { path: PathBuf },
+    Loading {
+        path: PathBuf,
+    },
     Ready(Box<RepoView>),
-    Failed { path: PathBuf, error: String },
+    Failed {
+        path: PathBuf,
+        error: String,
+        /// The folder is not a repository (finding #60): the search for
+        /// the repository it lies in; `None` for every other error.
+        parent_search: Option<ParentSearch>,
+    },
+}
+
+/// Search for the repository a folder lies in, after "Not a Git
+/// repository" (finding #60).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParentSearch {
+    /// Runs in the background; "Retry" and init are offered already.
+    Running,
+    /// The nearest parent folder that is a repository.
+    Found(PathBuf),
+    /// No parent folder up to the root is a repository.
+    NotFound,
+}
+
+/// Why a repository did not open.
+#[derive(Debug, Clone)]
+pub struct OpenFailure {
+    pub message: String,
+    /// "Not a Git repository" (finding #60): offer the enclosing
+    /// repository and "Initialize repository here…".
+    pub not_a_repository: bool,
+}
+
+impl From<String> for OpenFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            not_a_repository: false,
+        }
+    }
+}
+
+impl From<&str> for OpenFailure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<git_core::Error> for OpenFailure {
+    fn from(error: git_core::Error) -> Self {
+        Self {
+            not_a_repository: matches!(error, git_core::Error::NotARepository(_)),
+            message: error.to_string(),
+        }
+    }
 }
 
 pub struct Tab {
@@ -576,6 +629,19 @@ pub enum Message {
     /// Take the whole file from one side (binary, delete/modify).
     ConflictTakeFile(git_core::Side),
     Retry(TabId),
+    /// The background search for the repository a failed folder lies in
+    /// ended (finding #60).
+    ParentRepoSearched {
+        tab: TabId,
+        generation: u64,
+        parent: Option<PathBuf>,
+    },
+    /// "Open <name>" on "Not a Git repository": open the enclosing
+    /// repository in the tab, or focus the tab that has it.
+    OpenEnclosingRepository(TabId),
+    /// "Initialize repository here…" on "Not a Git repository": the init
+    /// dialog for exactly the folder of the tab.
+    InitHere(TabId),
     Refresh,
     Shortcut(Shortcut),
     /// Click on a toolbar picker: runs its palette action (M6-17).
@@ -951,7 +1017,7 @@ pub enum Message {
     RepoOpened {
         tab: TabId,
         generation: u64,
-        result: Result<Opened, String>,
+        result: Result<Opened, OpenFailure>,
     },
     SnapshotLoaded {
         tab: TabId,
@@ -3755,7 +3821,21 @@ impl App {
                 .is_some_and(|v| v.new_branch.take().is_some() || v.rename.take().is_some())
     }
 
-    /// Opens the repository containing `path` in tab `id`.
+    /// Shows the init dialog (M10-03) and loads the default branch name.
+    fn show_init_dialog(&mut self, dialog: crate::clone_dialog::InitDialog) -> Task<Message> {
+        self.init_dialog = Some(dialog);
+        Task::batch([
+            iced::widget::operation::focus(crate::ui::overlays::INIT_NAME_INPUT),
+            Task::perform(
+                blocking(|| {
+                    git_core::global_config("init.defaultBranch").map_err(|e| e.to_string())
+                }),
+                |result| Message::InitDefaultBranch(result.ok().flatten()),
+            ),
+        ])
+    }
+
+    /// Opens the repository whose root is `path` in tab `id`.
     fn open_in_tab(&mut self, id: TabId, path: PathBuf) -> Task<Message> {
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
@@ -3766,15 +3846,17 @@ impl App {
         let filters = self.session.ref_filters.clone();
         let folders = self.session.collapsed_folders.clone();
         Task::perform(
-            blocking(move || {
-                let backend: Arc<dyn GitBackend> =
-                    Arc::new(GixBackend::discover(&path).map_err(|e| e.to_string())?);
+            blocking_open(move || {
+                // Only a working tree root opens: a subfolder gets "Not a Git
+                // repository" with the enclosing repository offered
+                // (finding #60), never a silent switch.
+                let backend: Arc<dyn GitBackend> = Arc::new(GixBackend::open_root(&path)?);
                 // gitoxide opens repositories of other users with reduced
                 // trust; Git refuses them. Ask Git first (M12-14).
                 if let Err(error) = git_core::check_repository_access(backend.path()) {
                     let error = error.to_string();
                     if git_core::dubious_ownership(&error).is_some() {
-                        return Err(error);
+                        return Err(error.into());
                     }
                 }
                 let mut snapshot = RepoSnapshot::load(backend.as_ref())?;
@@ -11735,20 +11817,10 @@ impl App {
                     .filter(|t| matches!(t.state, TabState::Start))
                     .map(|t| t.id)
                 {
-                    self.init_dialog = Some(crate::clone_dialog::InitDialog::new(
+                    return self.show_init_dialog(crate::clone_dialog::InitDialog::new(
                         tab,
                         crate::clone_dialog::default_parent(&self.session.recent),
                     ));
-                    return Task::batch([
-                        iced::widget::operation::focus(crate::ui::overlays::INIT_NAME_INPUT),
-                        Task::perform(
-                            blocking(|| {
-                                git_core::global_config("init.defaultBranch")
-                                    .map_err(|e| e.to_string())
-                            }),
-                            |result| Message::InitDefaultBranch(result.ok().flatten()),
-                        ),
-                    ]);
                 }
             }
             Message::InitDefaultBranch(branch) => {
@@ -11836,11 +11908,13 @@ impl App {
                                  first (Preferences → Identities).",
                             );
                         }
-                        let start_tab = self
-                            .tabs
-                            .iter()
-                            .any(|t| t.id == tab && matches!(t.state, TabState::Start));
-                        return if start_tab {
+                        // The new repository replaces the start screen or
+                        // the "Not a Git repository" message it came from
+                        // (finding #60).
+                        let own_tab = self.tabs.iter().any(|t| {
+                            t.id == tab && matches!(t.state, TabState::Start | TabState::Failed { .. })
+                        });
+                        return if own_tab {
                             self.open_in_tab(tab, path)
                         } else {
                             self.open_path(path)
@@ -12313,10 +12387,30 @@ impl App {
                         view.folders_collapsed = opened.folders;
                         TabState::Ready(Box::new(view))
                     }
-                    Err(error) => TabState::Failed {
+                    Err(failure) => TabState::Failed {
                         path: path.clone(),
-                        error,
+                        error: failure.message,
+                        parent_search: failure.not_a_repository.then_some(ParentSearch::Running),
                     },
+                };
+                // Not a repository: look for the one it lies in, in the
+                // background; "Retry" and init are offered meanwhile.
+                let search = match &tab.state {
+                    TabState::Failed {
+                        parent_search: Some(ParentSearch::Running),
+                        ..
+                    } => {
+                        let folder = path.clone();
+                        Task::perform(
+                            blocking(move || Ok(enclosing_repository(&folder))),
+                            move |result| Message::ParentRepoSearched {
+                                tab: id,
+                                generation,
+                                parent: result.ok().flatten(),
+                            },
+                        )
+                    }
+                    _ => Task::none(),
                 };
                 // A restored tab gets its chosen languages back (ADR-057).
                 let ready = self.tabs.iter().any(|t| t.id == id && t.view().is_some());
@@ -12353,7 +12447,64 @@ impl App {
                         return Task::none();
                     }
                 }
-                return Task::batch([self.load_details(), self.load_submodules(id)]);
+                return Task::batch([search, self.load_details(), self.load_submodules(id)]);
+            }
+            Message::ParentRepoSearched {
+                tab,
+                generation,
+                parent,
+            } => {
+                if let Some(tab) = self.tab_mut(tab).filter(|t| t.generation == generation) {
+                    if let TabState::Failed {
+                        parent_search: Some(search @ ParentSearch::Running),
+                        ..
+                    } = &mut tab.state
+                    {
+                        *search = parent.map_or(ParentSearch::NotFound, ParentSearch::Found);
+                    }
+                }
+            }
+            Message::OpenEnclosingRepository(id) => {
+                let Some(parent) = self.tabs.iter().find(|t| t.id == id).and_then(|t| {
+                    match &t.state {
+                        TabState::Failed {
+                            parent_search: Some(ParentSearch::Found(parent)),
+                            ..
+                        } => Some(parent.clone()),
+                        _ => None,
+                    }
+                }) else {
+                    return Task::none();
+                };
+                // Already open: focus that tab, the error tab goes.
+                if let Some(existing) = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id != id && t.path() == Some(parent.as_path()))
+                    .map(|t| t.id)
+                {
+                    self.close_tab(id);
+                    if let Some(index) = self.tabs.iter().position(|t| t.id == existing) {
+                        self.set_active(index);
+                    }
+                    return Task::none();
+                }
+                return self.open_in_tab(id, parent);
+            }
+            Message::InitHere(id) => {
+                let Some(path) = self.tabs.iter().find(|t| t.id == id).and_then(|t| {
+                    match &t.state {
+                        TabState::Failed {
+                            path,
+                            parent_search: Some(_),
+                            ..
+                        } => Some(path.clone()),
+                        _ => None,
+                    }
+                }) else {
+                    return Task::none();
+                };
+                return self.show_init_dialog(crate::clone_dialog::InitDialog::here(id, &path));
             }
             Message::SnapshotLoaded {
                 tab,
@@ -14166,8 +14317,10 @@ fn unix_now() -> i64 {
 }
 
 /// True if `path` is `root` or inside it (compared without touching the file system).
+/// `path` is the root of the open repository `root`. A subfolder is not
+/// (finding #60): it gets "Not a Git repository" with the repository offered.
 fn same_repo(root: &std::path::Path, path: &std::path::Path) -> bool {
-    path.starts_with(root)
+    path == root
 }
 
 /// Runs blocking work (Git, file I/O) on tokio's blocking pool.
@@ -14218,6 +14371,29 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| format!("Background task failed: {e}"))?
+}
+
+/// [`blocking`] for opening a repository: keeps whether the folder is not a
+/// repository (finding #60).
+async fn blocking_open(
+    work: impl FnOnce() -> Result<Opened, OpenFailure> + Send + 'static,
+) -> Result<Opened, OpenFailure> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| OpenFailure::from(format!("Background task failed: {e}")))?
+}
+
+/// The repository `folder` lies in, for "Not a Git repository" (finding
+/// #60). `folder` itself only counts once it is not the failed folder: a
+/// `.git` there that Git does not accept is skipped.
+fn enclosing_repository(folder: &std::path::Path) -> Option<PathBuf> {
+    let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+    match git_core::locate::enclosing_repository(&folder) {
+        Some(found) if found == folder => folder
+            .parent()
+            .and_then(git_core::locate::enclosing_repository),
+        found => found,
+    }
 }
 
 #[cfg(test)]
@@ -14324,6 +14500,193 @@ pub(crate) mod tests {
         });
         assert!(
             matches!(&app.tabs[0].state, TabState::Failed { error, .. } if error == "not a repository")
+        );
+    }
+
+    /// Opens `path` in the start tab and lets it fail with `failure`;
+    /// returns the tab and its load generation.
+    fn failed_open(app: &mut App, path: &str, failure: OpenFailure) -> (TabId, u64) {
+        let _ = app.update(Message::FolderPicked(Some(PathBuf::from(path))));
+        let tab = &app.tabs[app.active];
+        let (id, generation) = (tab.id, tab.generation);
+        let _ = app.update(Message::RepoOpened {
+            tab: id,
+            generation,
+            result: Err(failure),
+        });
+        (id, generation)
+    }
+
+    fn not_a_repository(path: &str) -> OpenFailure {
+        git_core::Error::NotARepository(path.into()).into()
+    }
+
+    fn parent_search(app: &App, id: TabId) -> Option<ParentSearch> {
+        app.tabs
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| match &t.state {
+                TabState::Failed { parent_search, .. } => parent_search.clone(),
+                _ => None,
+            })
+    }
+
+    /// Finding #60: "Not a Git repository" offers the enclosing repository
+    /// once the search found it; nothing opens before the click.
+    #[test]
+    fn not_a_repository_offers_the_enclosing_repository() {
+        let mut app = app_with_tabs(1);
+        let (id, generation) = failed_open(
+            &mut app,
+            "/work/repo/src",
+            not_a_repository("/work/repo/src"),
+        );
+        assert_eq!(parent_search(&app, id), Some(ParentSearch::Running));
+        // A result of an older load is dropped.
+        let _ = app.update(Message::ParentRepoSearched {
+            tab: id,
+            generation: generation - 1,
+            parent: Some("/elsewhere".into()),
+        });
+        assert_eq!(parent_search(&app, id), Some(ParentSearch::Running));
+        let _ = app.update(Message::ParentRepoSearched {
+            tab: id,
+            generation,
+            parent: Some("/work/repo".into()),
+        });
+        assert_eq!(
+            parent_search(&app, id),
+            Some(ParentSearch::Found("/work/repo".into()))
+        );
+        assert_eq!(app.tabs.len(), 1, "no automatic switch");
+        let _ = app.update(Message::OpenEnclosingRepository(id));
+        assert_eq!(app.tabs.len(), 1);
+        assert!(matches!(
+            &app.tabs[0].state,
+            TabState::Loading { path } if path == std::path::Path::new("/work/repo")
+        ));
+    }
+
+    #[test]
+    fn enclosing_repository_already_open_is_focused() {
+        let mut app = app_with_tabs(1);
+        let _ = app.update(Message::FolderPicked(Some(PathBuf::from("/work/repo"))));
+        let existing = app.tabs[0].id;
+        app.add_tab(TabState::Start);
+        app.set_active(1);
+        let (id, generation) = failed_open(
+            &mut app,
+            "/work/repo/src",
+            not_a_repository("/work/repo/src"),
+        );
+        assert_eq!(app.tabs.len(), 2);
+        let _ = app.update(Message::ParentRepoSearched {
+            tab: id,
+            generation,
+            parent: Some("/work/repo".into()),
+        });
+        let _ = app.update(Message::OpenEnclosingRepository(id));
+        assert_eq!(app.tabs.len(), 1, "the error tab goes, no second tab");
+        assert_eq!(app.tabs[app.active].id, existing);
+    }
+
+    #[test]
+    fn no_enclosing_repository_leaves_init_and_retry() {
+        let mut app = app_with_tabs(1);
+        let (id, generation) = failed_open(&mut app, "/work/test", not_a_repository("/work/test"));
+        let _ = app.update(Message::ParentRepoSearched {
+            tab: id,
+            generation,
+            parent: None,
+        });
+        assert_eq!(parent_search(&app, id), Some(ParentSearch::NotFound));
+        // "Open" does nothing without a repository found.
+        let _ = app.update(Message::OpenEnclosingRepository(id));
+        assert!(matches!(app.tabs[0].state, TabState::Failed { .. }));
+        let _ = app.update(Message::Retry(id));
+        assert!(matches!(app.tabs[0].state, TabState::Loading { .. }));
+    }
+
+    /// Other errors keep their message without the new buttons.
+    #[test]
+    fn other_open_errors_get_no_repository_actions() {
+        let mut app = app_with_tabs(1);
+        for failure in [
+            OpenFailure::from(git_core::Error::NotFound("/work/missing".into())),
+            git_core::Error::Unreadable {
+                path: "/work/locked".into(),
+                reason: "Permission denied".into(),
+            }
+            .into(),
+            "git: not found".into(),
+        ] {
+            let message = failure.message.clone();
+            let (id, _) = failed_open(&mut app, "/work/x", failure);
+            assert_eq!(parent_search(&app, id), None);
+            assert!(
+                matches!(&app.tabs[0].state, TabState::Failed { error, .. } if *error == message)
+            );
+            let _ = app.update(Message::InitHere(id));
+            assert!(app.init_dialog.is_none());
+            let _ = app.update(Message::Retry(id));
+        }
+    }
+
+    /// "Initialize repository here…" prefills exactly the folder; the new
+    /// repository opens in the same tab.
+    #[test]
+    fn init_here_opens_in_the_failed_tab() {
+        let mut app = app_with_tabs(1);
+        let _ = app.update(loaded(Session::default()));
+        let folder = PathBuf::from("/work/dev/test");
+        let (id, generation) = failed_open(
+            &mut app,
+            "/work/dev/test",
+            not_a_repository("/work/dev/test"),
+        );
+        // Init is offered while the search still runs.
+        let _ = app.update(Message::InitHere(id));
+        let dialog = app.init_dialog.as_ref().unwrap();
+        assert_eq!(dialog.full_path(), Some(folder.clone()));
+        assert!(dialog.options().existing_folder);
+        assert_eq!(dialog.tab, id);
+        // Nothing is created before the dialog is confirmed.
+        assert!(!dialog.running);
+        let _ = app.update(Message::ParentRepoSearched {
+            tab: id,
+            generation,
+            parent: Some("/work".into()),
+        });
+        let _ = app.update(Message::InitSubmit);
+        assert!(app.init_dialog.as_ref().unwrap().running);
+        let _ = app.update(Message::InitFinished(Ok((
+            folder.clone(),
+            git_core::init::InitOutcome::Committed,
+        ))));
+        assert!(app.init_dialog.is_none());
+        assert_eq!(app.tabs.len(), 1, "no extra tab");
+        assert!(matches!(
+            &app.tabs[0].state,
+            TabState::Loading { path } if *path == folder
+        ));
+    }
+
+    #[test]
+    fn enclosing_repository_skips_a_rejected_git_in_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let folder = repo.join("broken");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(".git"), "gitdir: /missing\n").unwrap();
+        assert_eq!(
+            enclosing_repository(&folder).map(|p| p.canonicalize().unwrap()),
+            Some(repo.canonicalize().unwrap())
+        );
+        assert_eq!(
+            enclosing_repository(&repo.join("broken/..").join("broken"))
+                .map(|p| p.canonicalize().unwrap()),
+            Some(repo.canonicalize().unwrap())
         );
     }
 
@@ -20593,6 +20956,7 @@ pub(crate) mod tests {
         app.tabs[0].state = TabState::Failed {
             path: path.clone(),
             error: "fatal: detected dubious ownership in repository at '/srv/shared'".into(),
+            parent_search: None,
         };
         let _ = app.update(Message::TrustRepository {
             tab,
@@ -26374,10 +26738,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn subfolders_belong_to_the_open_repository() {
+    fn only_the_root_is_the_open_repository() {
         let root = std::path::Path::new("/work/repo");
         assert!(same_repo(root, std::path::Path::new("/work/repo")));
-        assert!(same_repo(root, std::path::Path::new("/work/repo/src/ui")));
+        assert!(same_repo(root, std::path::Path::new("/work/repo/")));
+        assert!(!same_repo(root, std::path::Path::new("/work/repo/src/ui")));
         assert!(!same_repo(root, std::path::Path::new("/work/repository")));
         assert!(!same_repo(root, std::path::Path::new("/work")));
     }

@@ -25,6 +25,7 @@ mod history;
 mod history_ops;
 pub mod identity;
 pub mod init;
+pub mod locate;
 mod merge;
 #[cfg(any(test, feature = "mock"))]
 mod mock;
@@ -461,6 +462,12 @@ pub enum Error {
     /// Bare repositories are not supported yet.
     BareRepository(String),
     NotFound(String),
+    /// A folder to open cannot be read (finding #60): its own error, not
+    /// "Not a Git repository".
+    Unreadable {
+        path: String,
+        reason: String,
+    },
     /// An object the repository refers to is not in the object database;
     /// in a partial clone `git` can fetch it from the promisor remote.
     MissingObject {
@@ -486,6 +493,7 @@ impl fmt::Display for Error {
                 write!(f, "Bare repositories are not supported yet: {path}")
             }
             Error::NotFound(what) => write!(f, "Not found: {what}"),
+            Error::Unreadable { path, reason } => write!(f, "Cannot read {path}: {reason}"),
             Error::MissingObject {
                 partial_clone: true,
                 ..

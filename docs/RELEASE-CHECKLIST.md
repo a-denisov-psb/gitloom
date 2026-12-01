@@ -327,6 +327,17 @@ No GitKraken items (finding #59; the multi-selection is a Gitloom extension, M12
 - [ ] Select two branches and a tag, right click one of them, "Delete 3 branches and tags…": the dialog lists every ref by name; Cancel. "Hide in graph" hides all selected branches.
 - [ ] In every built-in theme (Preferences → Appearance), dark and light: hover, selection, selection under the pointer (slightly stronger) and the checked-out highlight can be told apart, and the text stays readable on each.
 
+## 7w. Opening a folder that is not a repository (fix after M20) (Windows required, Linux checked in CI)
+
+Finding #60. The GitKraken item is in section 8 (not blocking).
+
+- [ ] (a) Open a folder with some files that is not in any repository (e.g. `C:\Users\<you>\Dev\test`): "Not a Git repository: <path>" with "Retry" and "Initialize repository here…", no "Repository found" line. "Initialize repository here…" opens the init dialog with the folder's name and its parent folder; nothing is created before Create. After Create the repository opens in the same tab (no second tab, no error tab left); the folder's files are still there and untracked, an existing `README.md` is unchanged.
+- [ ] (b) Open a subfolder of a repository (Ctrl+O, the path field and `gitloom <subfolder>`): the message shows, then "Repository found in <full path of the repository>" with "Open <name>" and "Initialize repository here…"; nothing opens by itself. "Open <name>" opens the repository in the same tab. Open the subfolder again and choose "Initialize repository here…": the dialog offers exactly the subfolder (a nested repository).
+- [ ] (c) With that repository already open in a tab, open the subfolder in a new tab and click "Open <name>": the existing tab is focused, the error tab is gone, no second tab of the repository.
+- [ ] (d) Type a path that does not exist: "Not found: <path>" with "Retry" only, no init or open buttons.
+- [ ] (e) A subfolder of a linked worktree (`git worktree add ..\wt`, then open `..\wt\docs`): "Repository found in …\wt"; "Open wt" opens the worktree. The worktree folder itself opens directly.
+- [ ] A folder on a network drive (if available): the message shows at once with "Retry" and init; the "Repository found" line may appear a moment later, the window stays responsive.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:
@@ -349,4 +360,5 @@ Compare in a current GitKraken and write the answer next to each item:
 - [ ] Fix after M15 (#44): is the pin per repository or global in GitKraken? (Gitloom: global.)
 - [ ] Fix after M15 (#44): does GitKraken show the grey splitter between the file lists and the commit message when the panel is on the right? (Gitloom: only at the bottom.)
 - [ ] Fix after M15 (#45): what is GitKraken's minimum window size? (Gitloom: about 1000×670 at 100 % zoom.)
+- [ ] Finding #60: when opening a folder that is not a repository (also a subfolder of one), does GitKraken offer the enclosing repository or to initialize one? (Gitloom: both, after a click.)
 - [ ] M18-06 (#52): does GitKraken close the diff when switching tabs? (Gitloom: yes, also blame and file history; a conflict view with unsaved work stays.)
