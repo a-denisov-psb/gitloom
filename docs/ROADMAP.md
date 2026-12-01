@@ -155,7 +155,7 @@ Preferences → External tools has no hard-coded editor and tool presets any mor
 
 Finding #58 (planning update 19, branch `fix/edit-exclusive-commits`, on `develop`): message and author of a commit can only be changed when no other local branch and no tag contains it (`EditBlock::SharedWith`, ADR-051 amendment); the notes "<ref> keeps the old commit" are gone; a stash whose base commit is no longer in the history is drawn without a line. Checklist 7u.
 
-Finding #59 (planning update 20, branch `fix/ref-selection-click`, not merged yet, waiting for maintainer approval): a click on a branch or tag row in the left panel selects it visibly and jumps in one state; Ctrl+click and Shift+click extend the selection and jump to the added or clicked row; selected rows have their own fill. Checklist 7v.
+Finding #59 (planning update 20, branch `fix/ref-selection-click`, on `develop`): a click on a branch or tag row in the left panel selects it visibly and jumps in one state; Ctrl+click and Shift+click extend the selection and jump to the added or clicked row; selected rows have their own fill. Checklist 7v.
 
 ## Non-goals
 
