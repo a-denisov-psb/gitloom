@@ -385,8 +385,9 @@ pub enum Message {
     FolderToggled(String),
     /// "Show All" in the left panel: clears hide and solo.
     ShowAllBranches,
-    /// Click on a branch or tag row of the left panel; Ctrl and Shift
-    /// extend the selection (M12-11).
+    /// Click on a branch or tag row of the left panel: selects it and
+    /// jumps to it; Ctrl and Shift extend the selection (M12-11, finding
+    /// #59).
     RefClicked {
         name: String,
         kind: git_core::RefKind,
@@ -11014,13 +11015,16 @@ impl App {
             }
             Message::RefClicked { name, kind } => {
                 let (toggle, range) = (self.modifiers.command(), self.modifiers.shift());
-                if let Some(view) = self.active_view_mut() {
-                    let order = view.visible_refs();
-                    view.ref_selection
-                        .click((kind, name.clone()), &order, toggle, range);
-                }
-                // Ctrl and Shift only change the selection.
-                if toggle || range {
+                let Some(view) = self.active_view_mut() else {
+                    return Task::none();
+                };
+                let order = view.visible_refs();
+                // One state for selection and jump (finding #59): the graph
+                // jumps to the clicked row unless Ctrl+click removed it.
+                let selected = view
+                    .ref_selection
+                    .click((kind, name.clone()), &order, toggle, range);
+                if !selected {
                     return Task::none();
                 }
                 let target = self.active_tab().and_then(Tab::view).and_then(|view| {
@@ -14756,6 +14760,53 @@ pub(crate) mod tests {
         // A plain click selects one row and jumps (as before).
         ref_click(&mut app, Tag, "v1.0.0-rc.2", Modifiers::empty());
         assert_eq!(ref_selection(&app), ["v1.0.0-rc.2"]);
+    }
+
+    /// Finding #59: selection and jump are one state. A click selects the
+    /// row and jumps; Ctrl+click adding a row jumps to it, removing one
+    /// does not; Shift+click jumps to the clicked row.
+    #[test]
+    fn left_panel_click_selects_and_jumps() {
+        use git_core::RefKind::{LocalBranch, Tag};
+        use keyboard::Modifiers;
+        let mut app = sidebar_app();
+        let view = app.tabs[0].view_mut().unwrap();
+        let mut snapshot = (*view.snapshot).clone();
+        for reference in &mut snapshot.refs {
+            reference.target = match reference.name.as_str() {
+                "develop" => "b".into(),
+                "feature/sidebar-tree" | "v1.0.0-rc.2" => "a".into(),
+                _ => "c".into(),
+            };
+        }
+        view.snapshot = Arc::new(snapshot);
+        let jumped_to = |app: &App| match &app.tabs[0].view().unwrap().selection {
+            Some(Selection::Commit(id)) => id.clone(),
+            other => format!("{other:?}"),
+        };
+        ref_click(&mut app, LocalBranch, "develop", Modifiers::empty());
+        assert_eq!(ref_selection(&app), ["develop"]);
+        assert_eq!(jumped_to(&app), "b");
+        ref_click(&mut app, Tag, "v1.0.0-rc.2", Modifiers::COMMAND);
+        assert_eq!(ref_selection(&app), ["develop", "v1.0.0-rc.2"]);
+        assert_eq!(jumped_to(&app), "a");
+        // Removing a row keeps the graph where it is.
+        ref_click(&mut app, LocalBranch, "develop", Modifiers::COMMAND);
+        assert_eq!(ref_selection(&app), ["v1.0.0-rc.2"]);
+        assert_eq!(jumped_to(&app), "a");
+        // Shift from the anchor (develop, the last Ctrl+click) to main.
+        ref_click(&mut app, LocalBranch, "main", Modifiers::SHIFT);
+        assert_eq!(ref_selection(&app), ["develop", "main"]);
+        assert_eq!(jumped_to(&app), "c");
+        // A plain click replaces the selection.
+        ref_click(
+            &mut app,
+            LocalBranch,
+            "feature/sidebar-tree",
+            Modifiers::empty(),
+        );
+        assert_eq!(ref_selection(&app), ["feature/sidebar-tree"]);
+        assert_eq!(jumped_to(&app), "a");
     }
 
     #[test]

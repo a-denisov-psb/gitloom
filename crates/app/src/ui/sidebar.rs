@@ -675,12 +675,14 @@ fn ref_item_with<'a>(
     .align_y(iced::Center);
     // Like GitKraken: commits ahead/behind the upstream as small badges.
     if let Some(badge) = ahead_behind_badge(reference.ahead_behind) {
-        // Muted text is not AA on the highlight of the checked-out row.
-        let badge = if reference.is_head {
-            text(badge).size(11)
-        } else {
-            muted(badge).size(11)
-        };
+        // Muted text is not AA on the highlight of the checked-out row or
+        // on the selection.
+        let badge =
+            if reference.is_head || repo.ref_selection.contains(reference.kind, &reference.name) {
+                text(badge).size(11)
+            } else {
+                muted(badge).size(11)
+            };
         content = content.push(badge);
     }
     if filter.is_soloed(&reference.name, reference.kind) {
@@ -700,14 +702,10 @@ fn ref_item_with<'a>(
         name: reference.name.clone(),
         kind: reference.kind,
     };
-    // Rows of a multi-selection use the selection style (M12-11).
-    let selected = repo.ref_selection.len() > 1
-        && repo.ref_selection.contains(reference.kind, &reference.name);
-    let item = if reference.is_head || selected {
-        head_button(content, depth, message)
-    } else {
-        list_button(content, depth, message)
-    };
+    // Selected rows have their own fill, also a single one (finding #59);
+    // the checked-out branch keeps its check when selected.
+    let selected = repo.ref_selection.contains(reference.kind, &reference.name);
+    let item = ref_button(content, depth, message, selected, reference.is_head);
     let item = match checkout_target(reference) {
         Some(target) => crate::ui::context_area::double_click_area(item, Message::Checkout(target)),
         None => item,
@@ -840,17 +838,21 @@ fn remote_label<'a>(
 }
 
 /// Row of the checked-out branch: always highlighted (M7-14).
-fn head_button<'a>(
+/// A branch or tag row: the selection fill, the checked-out highlight or
+/// a plain row (finding #59).
+fn ref_button<'a>(
     content: Element<'a, Message>,
     depth: u16,
     on_press: Message,
+    selected: bool,
+    head: bool,
 ) -> Element<'a, Message> {
     button(content)
         .on_press(on_press)
         .padding(iced::Padding::from([3, 6]).left(6.0 + INDENT * f32::from(depth)))
         .width(Fill)
         .clip(true)
-        .style(theme::list_item(true))
+        .style(theme::ref_row(selected, head))
         .into()
 }
 

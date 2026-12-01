@@ -315,6 +315,18 @@ Platforms: **W** = Windows (required), **M** = macOS (if a Mac is available; oth
 - [ ] A stash on a commit that stays in the history keeps its dashed line.
 - [ ] The commit menu entry "Edit commit message" (interactive rebase of a commit after the last merge) behaves as before.
 
+## 7v. Selection in the left panel (fix after M20) (Windows required, Linux checked in CI)
+
+No GitKraken items (finding #59; the multi-selection is a Gitloom extension, M12-11).
+
+- [ ] Click a branch in LOCAL: the graph jumps to its commit and the row shows the selection background, also as the only selected row. Click another branch, a remote branch and a tag: each replaces the selection and the graph jumps.
+- [ ] Ctrl+click two more rows: both join the selection and the graph jumps to each one as it is added.
+- [ ] Ctrl+click a selected row: it is no longer selected and the graph stays where it is. Ctrl+click the last selected row: nothing is selected.
+- [ ] Shift+click: all visible rows from the last plain or Ctrl click to the clicked row are selected (rows in collapsed folders are left out) and the graph jumps to the clicked row.
+- [ ] Select the checked-out branch: it keeps its check, the background is the selection color; deselected it shows its usual highlight again.
+- [ ] Select two branches and a tag, right click one of them, "Delete 3 branches and tags…": the dialog lists every ref by name; Cancel. "Hide in graph" hides all selected branches.
+- [ ] In every built-in theme (Preferences → Appearance), dark and light: hover, selection, selection under the pointer (slightly stronger) and the checked-out highlight can be told apart, and the text stays readable on each.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:

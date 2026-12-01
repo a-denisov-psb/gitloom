@@ -127,6 +127,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Fixed
 
+- The selection in the left panel is now visible and matches the jump in the graph: a click on a branch or tag jumps to it and shows it as selected, also when it is the only one; Ctrl+click adds a row (and jumps to it) or removes it, Shift+click selects a range and jumps to the clicked row. Selected rows have their own background, a stronger shade of the hover color; the checked-out branch keeps its check.
 - A stash whose base commit is no longer in the history is drawn without a line running to the bottom of the list; a note says that the base is gone.
 - Windows: VS Code (and VSCodium) as external editor started with "The system could not start the program": Gitloom picked the shell script `code` instead of `code.cmd`. Program names without an extension are now looked up with the extensions of `PATHEXT` only; a file Windows cannot run says so in plain words.
 - Files of a stash open in the external diff tool from the diff header button, Ctrl+D and the file menu alike, with the same two versions the diff in Gitloom shows (staged: HEAD and index, unstaged: index and working tree, untracked: nothing and the file). Only an untracked file of the working tree has nothing to compare.

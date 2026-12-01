@@ -841,4 +841,39 @@ mod tests {
         set_user_themes(Vec::new());
         assert!(get("user:a").is_none());
     }
+
+    /// Finding #59: in every built-in theme the selection fill of the left
+    /// panel keeps the text at 4.5:1 (idle and hovered), the hovered fill
+    /// is visibly lifted, and hover, selection and the checked-out
+    /// highlight can be told apart (by brightness or, where the theme has
+    /// no room for that, by colorfulness).
+    #[test]
+    fn ref_selection_fills_are_readable_and_distinct() {
+        use crate::theme::{contrast, ref_selection_fills};
+        let chroma = |c: iced::Color| c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b);
+        let differs = |a: iced::Color, b: iced::Color| {
+            contrast(a, b) >= 1.12 || (chroma(a) - chroma(b)).abs() >= 0.1
+        };
+        for def in builtins() {
+            let p = &*def.palette;
+            let id = &def.id;
+            let (idle, hovered) = ref_selection_fills(p);
+            for (name, fill) in [("selection", idle), ("hovered selection", hovered)] {
+                let ratio = contrast(p.text, fill);
+                assert!(ratio >= 4.5, "{id}: text on {name} {ratio:.2}");
+            }
+            let lift = contrast(idle, hovered);
+            assert!(lift >= 1.1, "{id}: hover lift {lift:.3}");
+            assert!(differs(idle, p.bg_hover), "{id}: selection vs hover");
+            assert!(
+                differs(idle, p.bg_selected),
+                "{id}: selection vs checked out"
+            );
+            assert!(
+                differs(hovered, p.bg_hover),
+                "{id}: hovered selection vs hover"
+            );
+            assert!(differs(idle, p.bg_panel), "{id}: selection vs panel");
+        }
+    }
 }
