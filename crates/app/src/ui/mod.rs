@@ -174,7 +174,11 @@ fn tab_body<'a>(app: &'a App, tab: &'a Tab) -> Element<'a, Message> {
             text("Loading repository…").size(16),
             muted(path.display().to_string()),
         ]),
-        TabState::Failed { path, error } => {
+        TabState::Failed {
+            path,
+            error,
+            parent_search,
+        } => {
             // Git refuses a repository owned by another user: say so in
             // plain words and offer to trust it (M12-14, ADR-044).
             let mut content = match git_core::dubious_ownership(error) {
@@ -194,7 +198,13 @@ fn tab_body<'a>(app: &'a App, tab: &'a Tab) -> Element<'a, Message> {
                     muted(path.display().to_string()),
                 ]
                 .spacing(10),
-                None => column![banner(error, tab.id), muted(path.display().to_string())],
+                None => {
+                    let mut content = column![banner(error, tab.id)];
+                    if let Some(search) = parent_search {
+                        content = content.push(not_a_repository_actions(search, tab.id));
+                    }
+                    content.push(muted(path.display().to_string()))
+                }
             };
             if app.session.is_recent(path) {
                 content = content.push(
@@ -424,6 +434,43 @@ fn banner<'a>(error: &'a str, tab: crate::app::TabId) -> Element<'a, Message> {
     .width(Fill)
     .style(theme::error_banner)
     .into()
+}
+
+/// Way forward from "Not a Git repository" (finding #60, ADR-044): open the
+/// repository the folder lies in (primary, once the background search found
+/// one) or initialize one here. Nothing opens without a click.
+fn not_a_repository_actions(
+    search: &crate::app::ParentSearch,
+    tab: crate::app::TabId,
+) -> Element<'_, Message> {
+    let init = button(text("Initialize repository here…").size(12))
+        .on_press(Message::InitHere(tab))
+        .padding([3, 10]);
+    match search {
+        crate::app::ParentSearch::Found(parent) => {
+            let name = parent.file_name().map_or_else(
+                || parent.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            column![
+                text(format!("Repository found in {}", parent.display())).style(theme::text_normal),
+                row![
+                    button(text(format!("Open {name}")).size(12))
+                        .on_press(Message::OpenEnclosingRepository(tab))
+                        .padding([3, 10])
+                        .style(button::primary),
+                    init.style(button::secondary),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8)
+            .align_x(iced::Center)
+            .into()
+        }
+        crate::app::ParentSearch::Running | crate::app::ParentSearch::NotFound => {
+            init.style(button::primary).into()
+        }
+    }
 }
 
 fn centered<'a>(content: iced::widget::Column<'a, Message>) -> Element<'a, Message> {

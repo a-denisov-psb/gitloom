@@ -25,6 +25,7 @@ fn options(readme: bool, gitignore: Option<&str>) -> InitOptions {
         branch: "trunk".into(),
         readme,
         gitignore: gitignore.map(str::to_owned),
+        existing_folder: false,
     }
 }
 
@@ -114,4 +115,40 @@ fn non_empty_target_and_bad_branch_are_refused() {
     bad.branch = "has space".into();
     assert!(init_with(git(&target, true), &target, "new", &bad).is_err());
     assert!(!target.exists());
+}
+
+/// "Initialize repository here…" (finding #60): the folder keeps its files;
+/// an existing README is not overwritten, only new files are committed.
+#[test]
+fn init_in_an_existing_folder_keeps_its_files() {
+    let parent = tempfile::tempdir().unwrap();
+    let target = parent.path().join("test");
+    std::fs::create_dir_all(target.join("src")).unwrap();
+    std::fs::write(target.join("README.md"), "mine\n").unwrap();
+    std::fs::write(target.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let mut here = options(true, Some("Rust"));
+    here.existing_folder = true;
+    let outcome = init_with(git(&target, true), &target, "test", &here).unwrap();
+    assert_eq!(outcome, InitOutcome::Committed);
+    assert_eq!(
+        std::fs::read_to_string(target.join("README.md")).unwrap(),
+        "mine\n"
+    );
+    assert_eq!(run(&["ls-files"], &target), ".gitignore");
+    assert_eq!(
+        run(&["status", "--porcelain"], &target),
+        "?? README.md\n?? src/"
+    );
+    // The repository is there: a second init here is refused.
+    let again = init_with(git(&target, true), &target, "test", &here);
+    assert!(again
+        .unwrap_err()
+        .to_string()
+        .contains("already contains .git"));
+    // A normal init still refuses a folder with files.
+    let other = parent.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("a.txt"), "a").unwrap();
+    let refused = init_with(git(&other, true), &other, "other", &options(true, None));
+    assert!(refused.unwrap_err().to_string().contains("not empty"));
 }
