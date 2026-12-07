@@ -26,6 +26,7 @@ mod history_ops;
 pub mod identity;
 pub mod init;
 pub mod locate;
+pub mod lockfile;
 mod merge;
 #[cfg(any(test, feature = "mock"))]
 mod mock;
@@ -477,6 +478,16 @@ pub enum Error {
     Backend(String),
     /// The user cancelled a running command.
     Cancelled,
+    /// Deleting a Git lock file was refused or failed (finding #61).
+    LockFile {
+        path: String,
+        reason: String,
+    },
+    /// A Git process is running, so a lock file may still be in use.
+    GitRunning {
+        name: String,
+        pid: u32,
+    },
     /// A `git` command failed.
     Command {
         command: String,
@@ -503,6 +514,12 @@ impl fmt::Display for Error {
             }
             Error::Backend(msg) => write!(f, "Git error: {msg}"),
             Error::Cancelled => write!(f, "Cancelled"),
+            Error::LockFile { path, reason } => {
+                write!(f, "Lock file {path} was not deleted: {reason}")
+            }
+            Error::GitRunning { name, pid } => {
+                write!(f, "A Git process is running ({name}, PID {pid})")
+            }
             Error::Command {
                 command,
                 code,

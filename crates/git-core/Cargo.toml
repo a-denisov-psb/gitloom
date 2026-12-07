@@ -17,6 +17,10 @@ mock = []
 gix = { version = "0.88", default-features = false, features = ["max-performance-safe", "basic", "status", "mailmap", "sha1"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Process list for "Delete lock & retry" (finding #61); 0.38 is the last line
+# with MSRV 1.88.
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
+tracing = "0.1"
 
 [lints]
 workspace = true
