@@ -43,7 +43,7 @@ No accounts, no cloud workspaces, no pull request or issue tracker integrations,
 - **Reset** opens a dialog with Soft / Mixed / Hard instead of a submenu; Hard lists the changes that will be lost. It is also offered on the checked-out commit.
 - A stash pop or apply that conflicts can be undone completely (Undo below the commit button, Ctrl+Z); conflicted files can be discarded and the discard undone.
 - Merge, rebase or checkout blocked by local changes offers "Stash and …"; merge and rebase re-apply the stash automatically.
-- A Git lock file (`index.lock`) is never deleted; the operation offers **Retry** instead.
+- A Git lock file (`index.lock`, `HEAD.lock`) is never deleted on its own; the operation offers **Retry** and, for a lock a crashed program left behind, **Delete lock & retry** (disabled while a Git process is running).
 - Every graph column, Commit message included, has its own width; a table wider than the window scrolls sideways instead of fitting it. The gear above the graph shows or hides Author, Date and SHA.
 - The left panel lists branches before folders on every level, also in GITFLOW and TAGS (tags have folders too).
 - **Preferences** open as a window over the app instead of a full view.
