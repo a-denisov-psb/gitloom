@@ -50,6 +50,9 @@ pub fn modal(modal: &Modal) -> Element<'_, Message> {
             .style(theme::dialog_details),
         );
     }
+    if let Some(note) = &modal.note {
+        content = content.push(muted(note.as_str()).size(12));
+    }
     let buttons = modal.buttons.iter().enumerate().map(|(index, b)| {
         let style = match b.kind {
             ButtonKind::Primary => button::primary,

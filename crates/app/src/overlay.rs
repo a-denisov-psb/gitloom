@@ -22,6 +22,15 @@ pub struct DialogButton {
     pub disabled: Option<String>,
 }
 
+/// Text of the lock dialog ([`Modal::locked`]).
+pub const LOCKED_TEXT: &str = "Another Git process seems to be running in this repository. \
+    Wait until it has finished, then retry. If no Git process is running, a crashed process \
+    left the lock file behind: delete it here.";
+/// Label of the lock dialog's delete button.
+pub const DELETE_LOCK: &str = "Delete lock & retry";
+/// Reason of the disabled delete button while the background check runs.
+pub const LOCK_CHECKING: &str = "Checking for running Git processes…";
+
 /// Modal dialog over the whole window.
 #[derive(Debug, Clone)]
 pub struct Modal {
@@ -29,6 +38,8 @@ pub struct Modal {
     pub text: String,
     /// Monospace, scrollable details (e.g. Git output).
     pub details: Option<String>,
+    /// Small line below the details (e.g. the age of a lock file).
+    pub note: Option<String>,
     pub buttons: Vec<DialogButton>,
     /// Button triggered by Enter.
     pub default: Option<usize>,
@@ -41,6 +52,7 @@ impl Modal {
             title: title.into(),
             text: text.into(),
             details: None,
+            note: None,
             buttons: vec![DialogButton {
                 label: "Close".into(),
                 kind: ButtonKind::Primary,
@@ -51,16 +63,16 @@ impl Modal {
         }
     }
 
-    /// Operation failed because another process holds a Git lock. The lock
-    /// is never removed automatically; the user retries or deletes it.
-    pub fn locked(label: &str, lock: &str, retry: Message) -> Self {
+    /// Operation failed because another process holds the Git lock file
+    /// `lock`. The lock is never removed automatically: the user retries or
+    /// deletes it with `remove` (finding #61), which stays disabled until
+    /// the background check ([`LOCK_CHECKING`]) allows it.
+    pub fn locked(label: &str, lock: &str, retry: Message, remove: Message) -> Self {
         Self {
             title: format!("{label} failed"),
-            text: "Another Git process seems to be running in this repository. Wait until it \
-                   has finished, then retry. If no Git process is running, a crashed process \
-                   left the lock file behind; delete it manually."
-                .into(),
+            text: LOCKED_TEXT.into(),
             details: Some(lock.to_owned()),
+            note: None,
             buttons: vec![
                 DialogButton {
                     label: "Close".into(),
@@ -69,14 +81,40 @@ impl Modal {
                     disabled: None,
                 },
                 DialogButton {
+                    label: DELETE_LOCK.into(),
+                    kind: ButtonKind::Danger,
+                    message: Some(remove),
+                    disabled: Some(LOCK_CHECKING.into()),
+                },
+                DialogButton {
                     label: "Retry".into(),
                     kind: ButtonKind::Primary,
                     message: Some(retry),
                     disabled: None,
                 },
             ],
-            default: Some(1),
+            default: Some(2),
         }
+    }
+
+    /// Tab and lock path of a lock dialog ([`Modal::locked`]).
+    pub fn lock_target(&self) -> Option<(crate::app::TabId, &str)> {
+        self.buttons.iter().find_map(|b| match &b.message {
+            Some(Message::RemoveLockAndRetry { tab, lock }) => Some((*tab, lock.as_str())),
+            _ => None,
+        })
+    }
+
+    /// The "Delete lock & retry" button of a lock dialog for `tab` and `lock`.
+    pub fn lock_button_mut(
+        &mut self,
+        tab: crate::app::TabId,
+        lock: &str,
+    ) -> Option<&mut DialogButton> {
+        self.buttons.iter_mut().find(|b| {
+            matches!(&b.message, Some(Message::RemoveLockAndRetry { tab: t, lock: l })
+                if *t == tab && l == lock)
+        })
     }
 
     /// "Discard all" while changes are staged: keep them (default) or
@@ -88,6 +126,7 @@ impl Modal {
                    changes are discarded and untracked files are deleted in both cases."
                 .into(),
             details: None,
+            note: None,
             buttons: vec![
                 DialogButton {
                     label: "Cancel".into(),
@@ -124,6 +163,7 @@ impl Modal {
             title: title.into(),
             text: text.into(),
             details: None,
+            note: None,
             buttons: vec![
                 DialogButton {
                     label: "Cancel".into(),

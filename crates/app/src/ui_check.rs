@@ -164,6 +164,36 @@ mod tests {
         assert!(!app.about);
     }
 
+    /// Lock dialog (finding #61): checking, blocked by a Git process,
+    /// enabled, and deleting after the click.
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ui_check_lock_dialog() {
+        use crate::app::tests::{lock_check, locked_commit_app};
+        let (mut app, tab) = locked_commit_app();
+        snapshot(&app, "lock-0-checking");
+        let lock = "/r/.git/index.lock".to_owned();
+        let git = git_core::lockfile::GitProcess {
+            pid: 4711,
+            name: "git".into(),
+        };
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: lock_check(Ok(vec![git])),
+        });
+        snapshot(&app, "lock-1-git-running");
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock,
+            check: lock_check(Ok(Vec::new())),
+        });
+        snapshot(&app, "lock-2-enabled");
+        click(&mut app, "Delete lock & retry");
+        assert!(app.modal.is_some(), "stays open while deleting");
+        snapshot(&app, "lock-3-deleting");
+    }
+
     #[test]
     #[ignore = "renders the UI; run with --ignored"]
     fn ui_check_crash_notice() {
