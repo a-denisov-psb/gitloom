@@ -349,6 +349,13 @@ Finding #61. The GitKraken item is in section 8 (not blocking).
 - [ ] The maintainer's case: `.git/HEAD.lock` by hand, check out another branch ("Checkout <branch> failed"), "Delete lock & retry": the checkout goes through. Also a ref lock: `.git/refs/heads/<branch>.lock`, then rename or move that branch.
 - [ ] Nothing outside `.git` is ever deleted (paths outside, `..`, symbolic links and folders are refused in unit and integration tests of `git_core::lockfile`; nothing to do by hand).
 
+## 7y. Folder button in the toolbar (finding #62) (Windows required, Linux checked in CI)
+
+- [ ] The toolbar shows Terminal, Editor (with an editor set), Folder and the gear in this order; without an editor: Terminal, Folder, gear.
+- [ ] Folder opens Explorer in the repository's folder; the tooltip says "Open this repository in the file manager (Alt+O)".
+- [ ] With "Show toolbar labels" off and in a narrow window (icons only) the button is there and its tooltip names it; nothing is cut off at the minimum window size.
+- [ ] During a running operation (e.g. a merge with conflicts) the button still works.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:
