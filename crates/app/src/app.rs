@@ -6,7 +6,7 @@ use git_core::{DiffRequest, GitBackend, GixBackend};
 use iced::widget::pane_grid;
 use iced::{event, keyboard, window, Element, Event, Subscription, Task};
 
-use crate::overlay::{ContextMenu, Form, FormAction, FormField, MenuEntry, Modal};
+use crate::overlay::{ContextMenu, Form, FormAction, FormField, MenuEntry, Modal, LOCK_CHECKING};
 use crate::palette::{self, Palette};
 use crate::panes::Panes;
 use crate::repo_view::{
@@ -1095,6 +1095,24 @@ pub enum Message {
     },
     /// Run the last write of the tab again (after a lock error).
     RetryWrite(TabId),
+    /// Background check of the lock dialog finished (finding #61): whether
+    /// `lock` may be deleted, its age and running Git processes.
+    LockChecked {
+        tab: TabId,
+        lock: String,
+        check: git_core::lockfile::LockCheck,
+    },
+    /// "Delete lock & retry" of the lock dialog (finding #61).
+    RemoveLockAndRetry {
+        tab: TabId,
+        lock: String,
+    },
+    /// Deleting the lock file finished; success retries the write.
+    LockRemoved {
+        tab: TabId,
+        lock: String,
+        result: Result<git_core::lockfile::RemoveOutcome, git_core::Error>,
+    },
     /// Progress of the tab's running network operation.
     NetworkProgress {
         tab: TabId,
@@ -1969,6 +1987,7 @@ impl App {
                          Others using {upstream} would have to switch."
                     ),
                     details: None,
+                    note: None,
                     buttons: vec![
                         crate::overlay::DialogButton {
                             label: "Cancel".into(),
@@ -2883,6 +2902,7 @@ impl App {
                      Set an upstream branch, or push the branch first."
                 ),
                 details: None,
+                note: None,
                 buttons: vec![
                     crate::overlay::DialogButton {
                         label: "Close".into(),
@@ -6811,6 +6831,43 @@ impl App {
 
     /// Shows a refusal (M19-03): a warning toast with a plain title and
     /// the reason; it stays until closed, so no timer is needed.
+    /// Reads in the background what the lock dialog's delete button needs
+    /// (finding #61): path verdict, age of the file, running Git processes.
+    fn check_lock(&self, tab: TabId, lock: String) -> Task<Message> {
+        let Some(workdir) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab)
+            .and_then(Tab::view)
+            .map(|v| v.backend.path().to_path_buf())
+        else {
+            return Task::none();
+        };
+        let path = lock.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    git_core::lockfile::check_in(&workdir, std::path::Path::new(&path))
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    let failed =
+                        || git_core::Error::Backend(format!("Background task failed: {e}"));
+                    git_core::lockfile::LockCheck {
+                        deletable: Err(failed()),
+                        age: None,
+                        processes: Err(failed()),
+                    }
+                })
+            },
+            move |check| Message::LockChecked {
+                tab,
+                lock: lock.clone(),
+                check,
+            },
+        )
+    }
+
     fn refuse(&mut self, title: &str, reason: impl Into<String>) {
         self.toasts.push(crate::toast::Toast::new(
             crate::toast::ToastKind::Warning,
@@ -7701,7 +7758,13 @@ impl App {
             Message::DismissNotice => self.notice = None,
             Message::StatusText(text) => self.status = text,
             Message::ModalAction(index) => {
-                let action = self.modal.take().and_then(|m| m.action(index));
+                let modal = self.modal.take();
+                let action = modal.as_ref().and_then(|m| m.action(index));
+                // The lock dialog stays open while its lock file is deleted:
+                // a failure leaves it there (finding #61).
+                if matches!(action, Some(Message::RemoveLockAndRetry { .. })) {
+                    self.modal = modal;
+                }
                 if let Some(message) = action {
                     return self.update(message);
                 }
@@ -8086,6 +8149,7 @@ impl App {
                              (the imported one gets a numbered name)?"
                         ),
                         details: None,
+                        note: None,
                         buttons: vec![
                             crate::overlay::DialogButton {
                                 label: "Cancel".into(),
@@ -9123,6 +9187,8 @@ impl App {
                 let mut push = false;
                 let mut blocked_checkout = None;
                 let mut blocked_merge = None;
+                // Lock dialog opened: its delete button waits for this check.
+                let mut check_lock = None;
                 let mut inline_error = false;
                 let mut not_merged = None;
                 let mut then_network = None;
@@ -9335,8 +9401,16 @@ impl App {
                         // (ADR-044, ADR-049).
                         match git_core::locked_file(&error) {
                             Some(lock) => {
-                                self.modal =
-                                    Some(Modal::locked(&label, lock, Message::RetryWrite(tab)));
+                                self.modal = Some(Modal::locked(
+                                    &label,
+                                    lock,
+                                    Message::RetryWrite(tab),
+                                    Message::RemoveLockAndRetry {
+                                        tab,
+                                        lock: lock.to_owned(),
+                                    },
+                                ));
+                                check_lock = Some(lock.to_owned());
                             }
                             None if git_core::signing::signing_failed(&error) => {
                                 self.toasts.push(crate::toast::Toast::error_with(
@@ -9381,7 +9455,10 @@ impl App {
                 if let Some(report) = bulk_report {
                     self.bulk_report(report);
                 }
-                let refresh = self.refresh(tab);
+                let refresh = match check_lock {
+                    Some(lock) => Task::batch([self.refresh(tab), self.check_lock(tab, lock)]),
+                    None => self.refresh(tab),
+                };
                 // Remote deletions of a bulk delete run one remote after the
                 // other, also when one of them failed (M12-11).
                 let then_network = then_network.or_else(|| {
@@ -10179,6 +10256,95 @@ impl App {
                 }
                 return task;
             }
+            Message::LockChecked { tab, lock, check } => {
+                let running = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == tab)
+                    .and_then(Tab::view)
+                    .and_then(running_operation);
+                if let Some(modal) = self.modal.as_mut() {
+                    if let Some(button) = modal.lock_button_mut(tab, &lock) {
+                        button.disabled = lock_delete_block(&check, running.as_deref());
+                        modal.note = lock_note(&check);
+                    }
+                }
+            }
+            Message::RemoveLockAndRetry { tab, lock } => {
+                let Some(view) = self.tabs.iter().find(|t| t.id == tab).and_then(Tab::view)
+                else {
+                    return Task::none();
+                };
+                // Checked again at the click: the dialog may be older than
+                // the operation (e.g. an auto-fetch).
+                if let Some(running) = running_operation(view) {
+                    let reason = running_reason(&running);
+                    if let Some(button) = self
+                        .modal
+                        .as_mut()
+                        .and_then(|m| m.lock_button_mut(tab, &lock))
+                    {
+                        button.disabled = Some(reason.clone());
+                    }
+                    self.refuse("Lock file not deleted", reason);
+                    return Task::none();
+                }
+                let workdir = view.backend.path().to_path_buf();
+                if let Some(button) = self
+                    .modal
+                    .as_mut()
+                    .and_then(|m| m.lock_button_mut(tab, &lock))
+                {
+                    button.disabled = Some("Deleting the lock file…".into());
+                }
+                let path = lock.clone();
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            git_core::lockfile::remove_in(&workdir, std::path::Path::new(&path))
+                        })
+                        .await
+                        .unwrap_or_else(|e| {
+                            Err(git_core::Error::Backend(format!("Background task failed: {e}")))
+                        })
+                    },
+                    move |result| Message::LockRemoved {
+                        tab,
+                        lock: lock.clone(),
+                        result,
+                    },
+                );
+            }
+            Message::LockRemoved { tab, lock, result } => match result {
+                Ok(_) => {
+                    if self
+                        .modal
+                        .as_ref()
+                        .and_then(Modal::lock_target)
+                        .is_some_and(|(t, l)| t == tab && l == lock)
+                    {
+                        self.modal = None;
+                    }
+                    return self.update(Message::RetryWrite(tab));
+                }
+                // The dialog stays; its button follows a fresh check.
+                Err(error) => {
+                    self.fail(
+                        "Lock file not deleted",
+                        format!("The lock file could not be deleted: {}", lock_failure(&error)),
+                        error.to_string(),
+                    );
+                    let open = self
+                        .modal
+                        .as_mut()
+                        .and_then(|m| m.lock_button_mut(tab, &lock))
+                        .map(|button| button.disabled = Some(LOCK_CHECKING.into()))
+                        .is_some();
+                    if open {
+                        return self.check_lock(tab, lock);
+                    }
+                }
+            },
             // With staged changes, ask whether they go as well (maintainer decision).
             Message::Discard(DiscardTarget::All)
                 if self
@@ -12731,6 +12897,7 @@ fn not_merged_dialog(error: String, name: String) -> Modal {
              upstream. Deleting it loses them (they can only be found in the reflog)."
         ),
         details: Some(error),
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Cancel".into(),
@@ -12778,6 +12945,7 @@ fn leave_detached_dialog(count: usize, head: String, target: CheckoutTarget) -> 
              the reflog. Create a branch to keep {them}?"
         ),
         details: None,
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Cancel".into(),
@@ -12812,6 +12980,7 @@ fn checkout_blocked_dialog(error: String, target: CheckoutTarget) -> Modal {
                apply or pop it later."
             .into(),
         details: Some(error),
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Cancel".into(),
@@ -12884,6 +13053,7 @@ fn merge_blocked_dialog(error: String, request: Message) -> Option<Modal> {
              result, they stay in the stash list."
         ),
         details: Some(error),
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Cancel".into(),
@@ -12960,6 +13130,7 @@ fn reset_dialog(snapshot: &RepoSnapshot, id: &str) -> Modal {
                Hard: discard all uncommitted changes (untracked files stay)."
             .into(),
         details: None,
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Cancel".into(),
@@ -13016,6 +13187,7 @@ fn hard_reset_dialog(snapshot: &RepoSnapshot, id: &str) -> Modal {
         title: format!("Hard reset {head}"),
         text,
         details,
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Cancel".into(),
@@ -13075,6 +13247,7 @@ fn empty_pick_dialog(snapshot: &RepoSnapshot) -> Option<Modal> {
             snapshot.branch_label()
         ),
         details: None,
+        note: None,
         buttons,
         default,
     })
@@ -13408,6 +13581,7 @@ fn push_rejected_dialog(error: String) -> Report {
                overwrite the remote branch with a force push."
             .into(),
         details: Some(error),
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Cancel".into(),
@@ -13479,6 +13653,7 @@ fn pull_failed_dialog(
              back to the state before the pull."
         ),
         details: Some(error),
+        note: None,
         buttons: vec![
             crate::overlay::DialogButton {
                 label: "Close".into(),
@@ -14363,6 +14538,70 @@ fn highlight_task(
         },
     );
     Task::run(stream, |message| message)
+}
+
+/// Label of the tab's running Gitloom operation (write or network), if any.
+fn running_operation(view: &RepoView) -> Option<String> {
+    view.busy
+        .clone()
+        .or_else(|| view.network.as_ref().map(|op| op.label.clone()))
+}
+
+/// Why the lock cannot be deleted while Gitloom itself runs `operation`.
+fn running_reason(operation: &str) -> String {
+    format!(
+        "Gitloom is still running \"{operation}\" in this repository. Wait until it has finished."
+    )
+}
+
+/// Why "Delete lock & retry" is disabled, if it is (finding #61). Fail
+/// safe: an unreadable process list disables it as well.
+fn lock_delete_block(
+    check: &git_core::lockfile::LockCheck,
+    running: Option<&str>,
+) -> Option<String> {
+    if let Err(error) = &check.deletable {
+        return Some(format!(
+            "Gitloom does not delete this file: {}",
+            lock_failure(error)
+        ));
+    }
+    match &check.processes {
+        Err(_) => return Some("Running Git processes could not be checked".into()),
+        Ok(processes) => {
+            if let Some(process) = processes.first() {
+                return Some(format!(
+                    "A Git process is running ({}, PID {}). Wait until it has finished, then \
+                     retry.",
+                    process.name, process.pid
+                ));
+            }
+        }
+    }
+    running.map(running_reason)
+}
+
+/// Line below the lock path: the age of the file.
+fn lock_note(check: &git_core::lockfile::LockCheck) -> Option<String> {
+    match (&check.deletable, check.age) {
+        (Ok(false), _) => Some("The lock file no longer exists.".into()),
+        (_, Some(age)) => Some(format!(
+            "Lock file {}.",
+            git_core::lockfile::describe_age(age)
+        )),
+        _ => None,
+    }
+}
+
+/// Plain reason of a refused or failed deletion.
+fn lock_failure(error: &git_core::Error) -> String {
+    match error {
+        git_core::Error::LockFile { reason, .. } => reason.clone(),
+        git_core::Error::GitRunning { name, pid } => {
+            format!("a Git process is running ({name}, PID {pid})")
+        }
+        other => other.to_string(),
+    }
 }
 
 async fn blocking<T: Send + 'static>(
@@ -22604,6 +22843,198 @@ pub(crate) mod tests {
         let view = app.tabs[0].view().unwrap();
         assert_eq!(view.busy.as_deref(), Some("Commit"));
         assert!(view.clear_message_after_write, "a successful retry clears");
+    }
+
+    /// Staging app whose commit failed on `/r/.git/index.lock`.
+    pub(crate) fn locked_commit_app() -> (App, TabId) {
+        let mut app = staging_app(&[], &["a"]);
+        let tab = app.tabs[0].id;
+        app.tabs[0].view_mut().unwrap().summary = "Summary".into();
+        let _ = app.update(Message::CommitRequested);
+        let _ = app.update(Message::WriteFinished {
+            tab,
+            label: "Commit".into(),
+            result: Err(
+                "git commit failed (exit code 128): fatal: Unable to create \
+                         '/r/.git/index.lock': File exists."
+                    .into(),
+            ),
+        });
+        (app, tab)
+    }
+
+    pub(crate) fn lock_check(
+        processes: Result<Vec<git_core::lockfile::GitProcess>, git_core::Error>,
+    ) -> git_core::lockfile::LockCheck {
+        git_core::lockfile::LockCheck {
+            deletable: Ok(true),
+            age: Some(std::time::Duration::from_secs(3 * 3_600 + 10)),
+            processes,
+        }
+    }
+
+    fn delete_button(app: &App) -> crate::overlay::DialogButton {
+        app.modal.as_ref().unwrap().buttons[1].clone()
+    }
+
+    #[test]
+    fn the_lock_dialog_offers_delete_after_the_process_check() {
+        let (mut app, tab) = locked_commit_app();
+        let modal = app.modal.clone().unwrap();
+        let labels: Vec<&str> = modal.buttons.iter().map(|b| b.label.as_str()).collect();
+        assert_eq!(labels, ["Close", "Delete lock & retry", "Retry"]);
+        assert_eq!(modal.buttons[1].kind, crate::overlay::ButtonKind::Danger);
+        assert!(matches!(modal.default_action(), Some(Message::RetryWrite(t)) if t == tab));
+        assert!(modal.text.ends_with("delete it here."));
+        assert_eq!(modal.buttons[1].disabled.as_deref(), Some(LOCK_CHECKING));
+        assert!(modal.action(1).is_none(), "disabled until checked");
+
+        // A running Git process disables it with the reason and the PID.
+        let lock = "/r/.git/index.lock".to_owned();
+        let git = git_core::lockfile::GitProcess {
+            pid: 4711,
+            name: "git.exe".into(),
+        };
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: lock_check(Ok(vec![git])),
+        });
+        let reason = delete_button(&app).disabled.unwrap();
+        assert!(reason.contains("git.exe, PID 4711"), "{reason}");
+        assert_eq!(
+            app.modal.as_ref().unwrap().note.as_deref(),
+            Some("Lock file created 3 hours ago.")
+        );
+
+        // Fail safe: an unreadable process list disables it too.
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: lock_check(Err(git_core::Error::Backend("no".into()))),
+        });
+        assert_eq!(
+            delete_button(&app).disabled.as_deref(),
+            Some("Running Git processes could not be checked")
+        );
+
+        // A path outside the rules is never offered.
+        let mut outside = lock_check(Ok(Vec::new()));
+        outside.deletable = Err(git_core::Error::LockFile {
+            path: lock.clone(),
+            reason: "it is not inside the Git directory".into(),
+        });
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: outside,
+        });
+        let reason = delete_button(&app).disabled.unwrap();
+        assert!(reason.contains("not inside the Git directory"), "{reason}");
+
+        // Nothing running: enabled.
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock,
+            check: lock_check(Ok(Vec::new())),
+        });
+        assert_eq!(delete_button(&app).disabled, None);
+        assert!(matches!(
+            app.modal.as_ref().unwrap().action(1),
+            Some(Message::RemoveLockAndRetry { tab: t, .. }) if t == tab
+        ));
+    }
+
+    #[test]
+    fn a_running_gitloom_operation_disables_deleting_the_lock() {
+        let (mut app, tab) = locked_commit_app();
+        let lock = "/r/.git/index.lock".to_owned();
+        app.tabs[0].view_mut().unwrap().busy = Some("Push".into());
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: lock_check(Ok(Vec::new())),
+        });
+        let reason = delete_button(&app).disabled.unwrap();
+        assert!(reason.contains("\"Push\""), "{reason}");
+
+        // Started after the check: the click refuses with a toast, the
+        // dialog stays.
+        app.tabs[0].view_mut().unwrap().busy = None;
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: lock_check(Ok(Vec::new())),
+        });
+        app.tabs[0].view_mut().unwrap().busy = Some("Fetch".into());
+        let _ = app.update(Message::ModalAction(1));
+        assert!(app.modal.is_some());
+        assert!(app
+            .toasts
+            .list
+            .iter()
+            .any(|t| t.title == "Lock file not deleted"));
+        assert!(delete_button(&app).disabled.is_some());
+    }
+
+    #[test]
+    fn deleting_the_lock_retries_the_same_operation() {
+        let (mut app, tab) = locked_commit_app();
+        let lock = "/r/.git/index.lock".to_owned();
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: lock_check(Ok(Vec::new())),
+        });
+        let _ = app.update(Message::ModalAction(1));
+        assert!(app.modal.is_some(), "open while deleting");
+        assert_eq!(
+            delete_button(&app).disabled.as_deref(),
+            Some("Deleting the lock file…")
+        );
+
+        let _ = app.update(Message::LockRemoved {
+            tab,
+            lock,
+            result: Ok(git_core::lockfile::RemoveOutcome::Removed),
+        });
+        assert!(app.modal.is_none());
+        let view = app.tabs[0].view().unwrap();
+        assert_eq!(view.busy.as_deref(), Some("Commit"));
+        assert!(view.clear_message_after_write);
+    }
+
+    #[test]
+    fn a_failed_lock_deletion_shows_a_toast_and_keeps_the_dialog() {
+        let (mut app, tab) = locked_commit_app();
+        let lock = "/r/.git/index.lock".to_owned();
+        let _ = app.update(Message::LockChecked {
+            tab,
+            lock: lock.clone(),
+            check: lock_check(Ok(Vec::new())),
+        });
+        let _ = app.update(Message::ModalAction(1));
+        let _ = app.update(Message::LockRemoved {
+            tab,
+            lock,
+            result: Err(git_core::Error::LockFile {
+                path: "/r/.git/index.lock".into(),
+                reason: "Access is denied. (os error 5)".into(),
+            }),
+        });
+        assert!(app.modal.is_some(), "the dialog stays");
+        let toast = app
+            .toasts
+            .list
+            .iter()
+            .find(|t| t.title == "Lock file not deleted")
+            .unwrap();
+        assert_eq!(
+            toast.text,
+            "The lock file could not be deleted: Access is denied. (os error 5)"
+        );
+        assert_eq!(delete_button(&app).disabled.as_deref(), Some(LOCK_CHECKING));
+        assert!(app.tabs[0].view().unwrap().busy.is_none(), "no retry");
     }
 
     /// Staging app whose snapshot has `template` and `options` (M10-06).

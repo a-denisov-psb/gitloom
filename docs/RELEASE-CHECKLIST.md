@@ -132,7 +132,7 @@ Platforms: **W** = Windows (required), **M** = macOS (if a Mac is available; oth
 ## 7f. New in M12 (Windows required, Linux checked in CI)
 
 - [ ] A click on the selected file (Unstaged, Staged, Conflicted, commit files) deselects it and closes the diff; hovering a file shows only Stage File / Unstage File.
-- [ ] Errors appear as notifications at the bottom left with plain-language text, Details and Copy (e.g. push without network, a locked index still asks with Retry); info notifications close after a few seconds unless hovered; at most three.
+- [ ] Errors appear as notifications at the bottom left with plain-language text, Details and Copy (e.g. push without network, a locked index still asks with Retry and offers "Delete lock & retry", see 7x); info notifications close after a few seconds unless hovered; at most three.
 - [ ] Remote menu: "Open on GitHub" for an SSH and an HTTPS GitHub remote opens the repository page; a local remote has no entry; palette "Open remote in browser".
 - [ ] Conflict view: "conflict n of N" with ↑/↓ and Alt+↑/↓ (wraps around); headers "Commit <sha> on <branch>" for merge, rebase and cherry-pick.
 - [ ] Merge with conflicts: orange graph row, "1 file conflict in working directory · View conflict" on another commit, panel "Merge conflicts detected – Merging … into …", Conflicted and Resolved Files, Mark all resolved (asks when markers remain), Commit and merge / Abort merge; same for rebase (Skip), cherry-pick, revert and a conflicting stash pop; no bar at the top of the tab.
@@ -338,6 +338,17 @@ Finding #60. The GitKraken item is in section 8 (not blocking).
 - [ ] (e) A subfolder of a linked worktree (`git worktree add ..\wt`, then open `..\wt\docs`): "Repository found in …\wt"; "Open wt" opens the worktree. The worktree folder itself opens directly.
 - [ ] A folder on a network drive (if available): the message shows at once with "Retry" and init; the "Repository found" line may appear a moment later, the window stays responsive.
 
+## 7x. Deleting an orphaned lock file (fix after M20) (Windows required, Linux checked in CI)
+
+Finding #61. The GitKraken item is in section 8 (not blocking).
+
+- [ ] Create `.git/index.lock` by hand (an empty file), stage something and commit: "Commit failed" with the lock's path, "Lock file created … ago" and Close, Delete lock & retry, Retry (Retry is the default for Enter).
+- [ ] While a Git process runs (e.g. `git log` waiting in its pager in a terminal, or `git gc` in a large repository), open the dialog again: "Delete lock & retry" is disabled and its tooltip names the process and its PID. Quit the process, Close, try again: the button is enabled.
+- [ ] Without a running Git process: the click deletes the file and the commit goes through; the dialog closes.
+- [ ] Keep the lock file open in another program (Windows, e.g. an editor that locks the file, or `PowerShell: $f = [IO.File]::Open('.git\index.lock', 'Open', 'Read', 'None')`): an error notification "The lock file could not be deleted: …" with details; the dialog stays open.
+- [ ] The maintainer's case: `.git/HEAD.lock` by hand, check out another branch ("Checkout <branch> failed"), "Delete lock & retry": the checkout goes through. Also a ref lock: `.git/refs/heads/<branch>.lock`, then rename or move that branch.
+- [ ] Nothing outside `.git` is ever deleted (paths outside, `..`, symbolic links and folders are refused in unit and integration tests of `git_core::lockfile`; nothing to do by hand).
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:
@@ -362,3 +373,4 @@ Compare in a current GitKraken and write the answer next to each item:
 - [ ] Fix after M15 (#45): what is GitKraken's minimum window size? (Gitloom: about 1000×670 at 100 % zoom.)
 - [ ] Finding #60: when opening a folder that is not a repository (also a subfolder of one), does GitKraken offer the enclosing repository or to initialize one? (Gitloom: both, after a click.)
 - [ ] M18-06 (#52): does GitKraken close the diff when switching tabs? (Gitloom: yes, also blame and file history; a conflict view with unsaved work stays.)
+- [ ] Finding #61: does GitKraken offer to delete an orphaned `index.lock` or `HEAD.lock` (and does it check for running Git processes)? (Gitloom: "Delete lock & retry", disabled while a Git process runs.)

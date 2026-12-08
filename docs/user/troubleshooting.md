@@ -16,7 +16,7 @@ If authentication fails, the error dialog shows Git's output with a hint; with a
 
 ## An operation fails because of a lock
 
-Another Git process (an IDE, a terminal, a crashed tool) holds `index.lock` or a ref lock. Gitloom never deletes locks; finish or close the other program and choose **Retry**. Remove the lock file yourself only if you are sure no Git process is running.
+Another Git process (an IDE, a terminal, a crashed tool) holds `index.lock`, `HEAD.lock` or a ref lock. The dialog shows the lock file's path and how old it is. Finish or close the other program and choose **Retry**. If a crashed program left the file behind, choose **Delete lock & retry**: Gitloom deletes the lock file and runs the operation again. It never deletes a lock on its own, and the button stays disabled (the tooltip says why) while any Git process is running on your computer or Gitloom is still busy in that repository; only `*.lock` files inside the repository's `.git` folder are ever deleted. If the file cannot be deleted, for example because another program holds it open, a message says why and the dialog stays open.
 
 ## "Git does not trust this repository"
 

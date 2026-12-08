@@ -106,5 +106,5 @@ fn index_lock_errors_name_the_lock_file() {
         .to_string();
     let named = locked_file(&error).expect("lock error");
     assert!(named.ends_with("index.lock"), "{named}");
-    assert!(lock.exists(), "the lock is never removed");
+    assert!(lock.exists(), "the lock is never removed automatically");
 }
