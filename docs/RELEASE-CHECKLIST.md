@@ -338,6 +338,13 @@ Finding #60. The GitKraken item is in section 8 (not blocking).
 - [ ] (e) A subfolder of a linked worktree (`git worktree add ..\wt`, then open `..\wt\docs`): "Repository found in …\wt"; "Open wt" opens the worktree. The worktree folder itself opens directly.
 - [ ] A folder on a network drive (if available): the message shows at once with "Retry" and init; the "Repository found" line may appear a moment later, the window stays responsive.
 
+## 7y. Folder button in the toolbar (finding #62) (Windows required, Linux checked in CI)
+
+- [ ] The toolbar shows Terminal, Editor (with an editor set), Folder and the gear in this order; without an editor: Terminal, Folder, gear.
+- [ ] Folder opens Explorer in the repository's folder; the tooltip says "Open this repository in the file manager (Alt+O)".
+- [ ] With "Show toolbar labels" off and in a narrow window (icons only) the button is there and its tooltip names it; nothing is cut off at the minimum window size.
+- [ ] During a running operation (e.g. a merge with conflicts) the button still works.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:

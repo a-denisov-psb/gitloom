@@ -42,7 +42,7 @@ Clone and init cannot be undone with Ctrl+Z: delete the folder if you no longer 
 | Area | What it shows |
 |---|---|
 | Tabs (top) | One tab per repository; **+** or Ctrl+T opens a new tab, Ctrl+W closes it, Ctrl+Tab / Ctrl+1…9 switch |
-| Toolbar | Repository and branch, Undo/Redo, Pull/Push, Branch, Stash/Pop, Terminal, Preferences (gear) |
+| Toolbar | Repository and branch, Undo/Redo, Pull/Push, Branch, Stash/Pop, Terminal, Editor (when one is set), Folder, Preferences (gear) |
 | Left panel | Local branches (in folders), remote branches per remote, tags, stashes, Git flow (when set up), submodules; filter on top (Ctrl+Alt+F); Ctrl+J hides it |
 | Graph | All commits with the lane graph, branch and tag pills, the "WIP" row for your uncommitted changes |
 | Details panel | Details of the selected commit, or the staging area when the WIP row is selected; right of the graph or pinned below it (arrow button in the status bar); Ctrl+K hides it |
