@@ -67,7 +67,7 @@ pub fn view<'a>(
     now: i64,
 ) -> Element<'a, Message> {
     let lanes = repo.snapshot.layout.max_width;
-    let widths = appearance.graph_columns.sanitized(MIN_GRAPH_WIDTH);
+    let widths = repo.column_widths.sanitized(MIN_GRAPH_WIDTH);
     let graph_width = column_width(&widths, ColumnId::Graph, graph_width(lanes));
     // A Graph column narrower than the lanes draws the overflowing lanes'
     // nodes in its last slot (M15-05).

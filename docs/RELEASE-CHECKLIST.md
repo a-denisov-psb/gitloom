@@ -356,6 +356,15 @@ Finding #61. The GitKraken item is in section 8 (not blocking).
 - [ ] With "Show toolbar labels" off and in a narrow window (icons only) the button is there and its tooltip names it; nothing is cut off at the minimum window size.
 - [ ] During a running operation (e.g. a merge with conflicts) the button still works.
 
+## 7z. Graph column widths per repository (finding #63) (Windows required, Linux checked in CI)
+
+- [ ] Open two repositories, narrow the Graph column in the first: the second is unchanged, also after switching back and forth.
+- [ ] Change widths in both, restart Gitloom: each repository has its own widths again.
+- [ ] Close a tab and open the repository again: its widths are kept.
+- [ ] Open a repository never resized before: default widths, all lanes visible.
+- [ ] "Reset column widths" in one repository leaves the other unchanged.
+- [ ] Hiding Author in one repository hides it in all.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:
@@ -381,3 +390,4 @@ Compare in a current GitKraken and write the answer next to each item:
 - [ ] Finding #60: when opening a folder that is not a repository (also a subfolder of one), does GitKraken offer the enclosing repository or to initialize one? (Gitloom: both, after a click.)
 - [ ] M18-06 (#52): does GitKraken close the diff when switching tabs? (Gitloom: yes, also blame and file history; a conflict view with unsaved work stays.)
 - [ ] Finding #61: does GitKraken offer to delete an orphaned `index.lock` or `HEAD.lock` (and does it check for running Git processes)? (Gitloom: "Delete lock & retry", disabled while a Git process runs.)
+- [ ] Finding #63: does GitKraken keep graph column widths per repository or globally?

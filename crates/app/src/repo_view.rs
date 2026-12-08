@@ -957,6 +957,9 @@ pub struct RepoView {
     /// Collapsed branch folders and remotes of the left panel
     /// ([`crate::branch_tree::folder_key`]); stored per repository.
     pub folders_collapsed: std::collections::BTreeSet<String>,
+    /// Graph column widths of this repository (ADR-063); stored in the
+    /// session per repository root.
+    pub column_widths: crate::graph_columns::ColumnWidths,
     /// Languages chosen for single files (ADR-057): repository-relative
     /// path → syntax name; stored in the session while the tab is open.
     pub language_overrides: crate::session::LanguageOverrides,
@@ -1328,6 +1331,7 @@ impl RepoView {
             filter: String::new(),
             collapsed: HashSet::new(),
             folders_collapsed: Default::default(),
+            column_widths: Default::default(),
             language_overrides: Default::default(),
             flow_finishing: false,
             flow_resumed_at: None,

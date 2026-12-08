@@ -43,7 +43,8 @@ impl ColumnId {
     }
 }
 
-/// Column widths in logical pixels, a global setting (`settings.json`).
+/// Column widths in logical pixels, stored per repository in the session
+/// (ADR-063).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ColumnWidths {
@@ -93,7 +94,7 @@ impl ColumnWidths {
         }
     }
 
-    /// Widths from a settings file made usable: values that are not finite
+    /// Widths from the session file made usable: values that are not finite
     /// or below the minimum become the minimum (`min_graph` for Graph).
     pub fn sanitized(mut self, min_graph: f32) -> Self {
         for column in ColumnId::ALL {
