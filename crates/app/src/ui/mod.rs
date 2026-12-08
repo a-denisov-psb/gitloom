@@ -225,6 +225,7 @@ fn tab_body<'a>(app: &'a App, tab: &'a Tab) -> Element<'a, Message> {
                 repository: app.action_block(crate::shortcuts::Shortcut::OpenRepoPalette),
                 branch: app.action_block(crate::shortcuts::Shortcut::CheckoutBranch),
                 editor: app.editor_label(),
+                file_manager: app.action_block(crate::shortcuts::Shortcut::OpenFileManager),
             };
             let mut content =
                 column![toolbar::view(view, app.pull_mode, compact, pickers,)].spacing(1);

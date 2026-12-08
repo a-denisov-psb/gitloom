@@ -5372,4 +5372,203 @@ mod tests {
             }
         }
     }
+
+    // ---- Finding #62: "Folder" in the toolbar ----
+
+    /// Finding #62: "Folder" sends the message Alt+O sends
+    /// (`Shortcut::OpenFileManager` → `Message::OpenFileManager`): the same
+    /// launch path, and its failure is the same toast.
+    #[test]
+    fn folder_button_runs_the_alt_o_action() {
+        let mut app = ready_app(&["c"]);
+        let messages = clicked(&app, "Folder");
+        assert!(
+            matches!(messages.as_slice(), [Message::OpenFileManager]),
+            "{messages:?}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let error = crate::launch::spawn(&crate::launch::Launch::new(
+            "no-such-program-finding-62",
+            Vec::new(),
+            dir.path(),
+        ))
+        .unwrap_err();
+        let _ = app.update(Message::LaunchFinished(
+            crate::launch::Launched::FileManager,
+            Err(crate::launch::LaunchError::Start(error)),
+        ));
+        let toast = app.toasts.list.last().unwrap();
+        assert_eq!(toast.kind, crate::toast::ToastKind::Error);
+        assert_eq!(toast.title, "Could not start the file manager");
+    }
+
+    /// Finding #62: "Folder" only reads, so it stays enabled while an
+    /// operation runs and while writes are blocked; Stash is disabled
+    /// meanwhile.
+    #[test]
+    fn folder_button_works_during_an_operation() {
+        let mut app = ready_app(&["c"]);
+        let view = app.tabs[0].view_mut().unwrap();
+        view.busy = Some("Merging".into());
+        view.write_block = Some("Merging: wait until it finishes".into());
+        let messages = clicked(&app, "Folder");
+        assert!(
+            matches!(messages.as_slice(), [Message::OpenFileManager]),
+            "{messages:?}"
+        );
+        assert!(clicked(&app, "Stash").is_empty(), "Stash stays disabled");
+    }
+
+    /// Toolbar buttons (fixed width 64, or 36 when compact) and the other
+    /// texts of the toolbar row, at window size `size`.
+    fn toolbar_parts(
+        app: &App,
+        size: (f32, f32),
+    ) -> (Vec<iced::Rectangle>, Vec<(String, iced::Rectangle)>) {
+        use iced_test::selector::Candidate;
+        let mut sim = Simulator::with_size(settings(), size, app.view());
+        // The toolbar row: from the top of the picker caption to the
+        // bottom of its buttons.
+        let caption = sim.find("branch").unwrap_or_else(|e| panic!("{e}"));
+        let caption = iced_test::selector::Bounded::bounds(&caption);
+        let (top, bottom) = (caption.y - 8.0, caption.y + 48.0);
+        let mut buttons: Vec<iced::Rectangle> = Vec::new();
+        let mut texts = Vec::new();
+        let _ = sim.find(|candidate: Candidate<'_>| -> Option<()> {
+            match candidate {
+                Candidate::Container { bounds, .. }
+                    if bounds.y >= top
+                        && bounds.y + bounds.height <= bottom
+                        && [36.0, 64.0].contains(&bounds.width)
+                        && bounds.height >= 30.0 =>
+                {
+                    if !buttons.contains(&bounds) {
+                        buttons.push(bounds);
+                    }
+                }
+                Candidate::Text {
+                    bounds, content, ..
+                } if bounds.y >= top && bounds.y + bounds.height <= bottom => {
+                    texts.push((content.to_owned(), bounds));
+                }
+                _ => {}
+            }
+            None
+        });
+        buttons.sort_by(|a, b| a.x.total_cmp(&b.x));
+        (buttons, texts)
+    }
+
+    /// Ready app for the toolbar checks of finding #62: repository
+    /// "gitloom" on branch "feature/toolbar-file-manager", optionally with
+    /// an editor, labels on or off, in a window of `size`.
+    fn folder_toolbar_app(editor: bool, labels: bool, size: (f32, f32)) -> App {
+        let mut app = ready_app(&["c"]);
+        let view = app.tabs[0].view_mut().unwrap();
+        view.backend = std::sync::Arc::new(git_core::MockBackend::new("gitloom"));
+        let mut snapshot = (*view.snapshot).clone();
+        snapshot.head = git_core::Head::Unborn {
+            name: "feature/toolbar-file-manager".into(),
+        };
+        view.snapshot = std::sync::Arc::new(snapshot);
+        if editor {
+            set_editor(&mut app, "code {path}");
+        }
+        let _ = app.update(Message::ToolbarLabelsToggled(labels));
+        let _ = app.update(Message::WindowResized(iced::Size::new(size.0, size.1)));
+        app
+    }
+
+    /// Finding #62: with "Folder" the toolbar still fits at the narrowest
+    /// labelled width (1 100) and, compact, at the window minimum, with and
+    /// without the Editor button: every button inside the window, none
+    /// overlapping another, the picker texts left of the first button, the
+    /// labels inside their buttons, the right group in the order Terminal,
+    /// Editor, Folder, Settings. A realistic repository and branch name
+    /// ("gitloom", "feature/toolbar-file-manager"). Layout only.
+    #[test]
+    fn toolbar_with_folder_fits_at_the_minimum() {
+        let min = crate::layout::window_min();
+        for editor in [false, true] {
+            for (labels, width) in [(true, 1100.0), (true, min.width), (false, min.width)] {
+                let app = folder_toolbar_app(editor, labels, (width, min.height));
+                let size = (width, min.height);
+                let case = format!("labels {labels}, width {width}, editor {editor}");
+                let compact = !labels || width < 1100.0;
+                let (buttons, texts) = toolbar_parts(&app, size);
+                // Undo, Redo, Pull, Push, Branch, Stash, Pop, Terminal,
+                // Editor, Folder, Settings.
+                assert_eq!(
+                    buttons.len(),
+                    10 + usize::from(editor),
+                    "{case}: {buttons:?}"
+                );
+                let expected = if compact { 36.0 } else { 64.0 };
+                assert!(buttons.iter().all(|b| b.width == expected), "{case}");
+                for pair in buttons.windows(2) {
+                    assert!(
+                        pair[0].x + pair[0].width <= pair[1].x,
+                        "{case}: {pair:?} overlap"
+                    );
+                }
+                let last = buttons.last().unwrap();
+                assert!(
+                    last.x + last.width <= width - 12.0 + 0.5,
+                    "{case}: {last:?}"
+                );
+                let inside = |r: &iced::Rectangle| {
+                    buttons
+                        .iter()
+                        .any(|b| r.x >= b.x - 0.5 && r.x + r.width <= b.x + b.width + 0.5)
+                };
+                for (content, bounds) in &texts {
+                    assert!(
+                        inside(bounds) || bounds.x + bounds.width <= buttons[0].x,
+                        "{case}: text {content:?} at {bounds:?} under the buttons"
+                    );
+                }
+                if !compact {
+                    let names = ["Terminal", "Editor", "Folder", "Settings"];
+                    let mut right: Vec<_> = texts
+                        .iter()
+                        .filter(|(c, _)| names.contains(&c.as_str()))
+                        .collect();
+                    right.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+                    let sorted: Vec<&str> = right.iter().map(|(c, _)| c.as_str()).collect();
+                    let expected: &[&str] = if editor {
+                        &["Terminal", "Editor", "Folder", "Settings"]
+                    } else {
+                        &["Terminal", "Folder", "Settings"]
+                    };
+                    assert_eq!(sorted, expected, "{case}");
+                }
+            }
+        }
+    }
+
+    /// Finding #62: the toolbar with "Folder" in Dusk and Light, with and
+    /// without labels and the Editor button, at the narrowest labelled
+    /// width and compact at the window minimum.
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ui_check_toolbar_folder() {
+        let min = crate::layout::window_min();
+        for theme in ["dusk", "light"] {
+            for editor in [false, true] {
+                for (labels, width, kind) in [
+                    (true, 1100.0, "labels-1100"),
+                    (true, min.width, "compact-min"),
+                    (false, min.width, "no-labels-min"),
+                ] {
+                    let mut app = folder_toolbar_app(editor, labels, (width, min.height));
+                    app.settings.appearance.theme = crate::settings::ThemeChoice::theme(theme);
+                    let name = format!(
+                        "toolbar-folder-{theme}-{kind}-{}",
+                        if editor { "editor" } else { "no-editor" }
+                    );
+                    snapshot_sized(&app, &name, (width, min.height));
+                }
+            }
+        }
+    }
 }

@@ -24,6 +24,8 @@ enum ToolbarAction {
     Terminal,
     /// External editor (M8-08), shown while one is set.
     Editor,
+    /// Opens the repository in the file manager, like Alt+O (finding #62).
+    FileManager,
 }
 
 impl ToolbarAction {
@@ -38,6 +40,7 @@ impl ToolbarAction {
             Self::Pop => "Pop",
             Self::Terminal => "Terminal",
             Self::Editor => "Editor",
+            Self::FileManager => "Folder",
         }
     }
 
@@ -52,6 +55,7 @@ impl ToolbarAction {
             Self::Pop => Icon::Pop,
             Self::Terminal => Icon::Terminal,
             Self::Editor => Icon::Editor,
+            Self::FileManager => Icon::FolderOpen,
         }
     }
 }
@@ -105,6 +109,9 @@ pub struct Pickers {
     /// The external editor's name when one is set: the "Editor" button
     /// shows (M8-08) and names it (M20).
     pub editor: Option<String>,
+    /// Why "Folder" (open in the file manager) is disabled, if it is
+    /// (finding #62).
+    pub file_manager: Option<String>,
 }
 
 /// `compact`: the window is too narrow for labelled buttons (icons only).
@@ -152,6 +159,7 @@ pub fn view(
         action(view, compact, ToolbarAction::Terminal),
     ]
     .push(blocks.editor.map(|name| editor_button(compact, Some(name))))
+    .push(file_manager_button(compact, blocks.file_manager))
     .push(settings_button(compact))
     .padding([4, 12])
     .align_y(iced::Center);
@@ -293,6 +301,29 @@ fn action<'a>(view: &RepoView, compact: bool, action: ToolbarAction) -> Element<
 }
 
 /// Pull in the current mode; the tooltip names the mode.
+/// "Folder": opens the repository in the file manager like Alt+O
+/// (finding #62). It only reads, so it stays enabled during operations
+/// and write blocks; `block` (from the action registry) disables it with
+/// the reason as the tooltip.
+fn file_manager_button<'a>(compact: bool, block: Option<String>) -> Element<'a, Message> {
+    let on_press = block.is_none().then_some(Message::OpenFileManager);
+    let tip = block.unwrap_or_else(|| {
+        file_manager_tooltip(crate::actions::ActionId::OpenFileManager.shortcut_text())
+    });
+    with_tooltip_text(
+        toolbar_button(ToolbarAction::FileManager, on_press, compact).into(),
+        tip,
+    )
+}
+
+/// Tooltip of "Folder" with the shortcut `keys`, if the action has one.
+fn file_manager_tooltip(keys: Option<String>) -> String {
+    match keys {
+        Some(keys) => format!("Open this repository in the file manager ({keys})"),
+        None => "Open this repository in the file manager".to_owned(),
+    }
+}
+
 /// "Editor": opens the repository in the external editor, named in the
 /// tooltip (M8-08, M20).
 fn editor_button<'a>(compact: bool, name: Option<String>) -> Element<'a, Message> {
@@ -396,4 +427,36 @@ fn divider<'a>() -> Element<'a, Message> {
     container(space::vertical().width(1).height(28))
         .style(theme::divider)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Finding #62: the tooltip of "Folder" names the shortcut like the
+    /// Terminal button; without one there is no bracket.
+    #[test]
+    fn file_manager_tooltip_with_and_without_shortcut() {
+        assert_eq!(
+            file_manager_tooltip(Some("Alt+O".into())),
+            "Open this repository in the file manager (Alt+O)"
+        );
+        assert_eq!(
+            file_manager_tooltip(None),
+            "Open this repository in the file manager"
+        );
+        // The shortcut comes from the action registry (Alt+O outside macOS).
+        let keys = crate::actions::find(crate::actions::ActionId::OpenFileManager)
+            .and_then(|action| action.shortcut_label(false));
+        assert_eq!(
+            file_manager_tooltip(keys),
+            "Open this repository in the file manager (Alt+O)"
+        );
+    }
+
+    #[test]
+    fn file_manager_action_is_labelled_folder() {
+        assert_eq!(ToolbarAction::FileManager.label(), "Folder");
+        assert_eq!(ToolbarAction::FileManager.icon(), Icon::FolderOpen);
+    }
 }
