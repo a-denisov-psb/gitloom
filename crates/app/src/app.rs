@@ -199,6 +199,9 @@ pub struct TabId(u64);
 /// A graph header border being dragged (M11-02).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnDrag {
+    /// Tab the drag started in: only its repository's widths change, even
+    /// if another tab becomes active meanwhile (ADR-063).
+    pub tab: TabId,
     pub column: crate::graph_columns::ColumnId,
     /// Width when the drag started.
     pub origin: f32,
@@ -3035,6 +3038,7 @@ impl App {
             panes: self.panes.ratios,
             ref_filters: self.ref_filters(),
             collapsed_folders: self.collapsed_folders(),
+            graph_columns: self.graph_columns(),
             language_overrides: self.language_overrides(),
             pull_mode: self.pull_mode.into(),
             update: self.update_state.clone(),
@@ -3095,6 +3099,24 @@ impl App {
             }
         }
         folders
+    }
+
+    /// Stored graph column widths (ADR-063): those of open repositories
+    /// replace the stored ones; default widths are not stored. Closed
+    /// repositories keep theirs.
+    fn graph_columns(
+        &self,
+    ) -> std::collections::BTreeMap<PathBuf, crate::graph_columns::ColumnWidths> {
+        let mut widths = self.session.graph_columns.clone();
+        for view in self.tabs.iter().filter_map(Tab::view) {
+            let root = view.backend.path().to_path_buf();
+            if view.column_widths == crate::graph_columns::ColumnWidths::default() {
+                widths.remove(&root);
+            } else {
+                widths.insert(root, view.column_widths);
+            }
+        }
+        widths
     }
 
     /// Changes the hidden/soloed branches of the active tab and filters the
@@ -7308,7 +7330,13 @@ impl App {
             Message::PaneResized(event) => self.panes.resize(event.split, event.ratio),
             // Date and SHA have a fixed width (fix 2026-11-12).
             Message::ColumnDragStarted { column, origin } if column.is_resizable() => {
-                self.column_drag = Some(ColumnDrag { column, origin });
+                if let Some(tab) = self.active_tab().map(|t| t.id) {
+                    self.column_drag = Some(ColumnDrag {
+                        tab,
+                        column,
+                        origin,
+                    });
+                }
             }
             Message::ColumnDragStarted { .. } => {}
             Message::ColumnDragged(delta) => {
@@ -7316,10 +7344,9 @@ impl App {
                     let min =
                         crate::graph_columns::min_width(drag.column, crate::ui::MIN_GRAPH_WIDTH);
                     let width = crate::graph_columns::dragged(drag.origin, delta, min);
-                    self.settings
-                        .appearance
-                        .graph_columns
-                        .set(drag.column, width);
+                    if let Some(view) = self.tab_mut(drag.tab).and_then(Tab::view_mut) {
+                        view.column_widths.set(drag.column, width);
+                    }
                 }
             }
             Message::GraphColumnMenu(position) => {
@@ -7510,14 +7537,17 @@ impl App {
                 self.restyle_code_views();
                 return self.save_settings();
             }
+            // Only the active repository (ADR-063).
             Message::GraphColumnsReset => {
-                self.settings.appearance.graph_columns =
-                    crate::graph_columns::ColumnWidths::default();
-                return self.save_settings();
+                let Some(view) = self.active_view_mut() else {
+                    return Task::none();
+                };
+                view.column_widths = crate::graph_columns::ColumnWidths::default();
+                return self.persist();
             }
             Message::ColumnDragEnded => {
                 if self.column_drag.take().is_some() {
-                    return self.save_settings();
+                    return self.persist();
                 }
             }
             Message::ColumnFit { column, .. } if !column.is_resizable() => {}
@@ -7531,8 +7561,10 @@ impl App {
                     crate::graph_columns::ColumnId::Message => min,
                     _ => crate::ui::optimal_column_width(view, column, viewport).max(min),
                 };
-                self.settings.appearance.graph_columns.set(column, width);
-                return self.save_settings();
+                if let Some(view) = self.active_view_mut() {
+                    view.column_widths.set(column, width);
+                }
+                return self.persist();
             }
             Message::SessionLoaded(loaded) => return self.restore(loaded),
             Message::GitDetected(git) => {
@@ -12535,6 +12567,18 @@ impl App {
                 generation,
                 result,
             } => {
+                // Stored widths of the repository (ADR-063); a repository
+                // without any starts with the defaults, never with those of
+                // another one.
+                let column_widths = match &result {
+                    Ok(opened) => self
+                        .session
+                        .graph_columns
+                        .get(opened.backend.path())
+                        .map(|w| w.sanitized(crate::ui::MIN_GRAPH_WIDTH))
+                        .unwrap_or_default(),
+                    Err(_) => Default::default(),
+                };
                 let Some(tab) = self.tab_mut(tab) else {
                     return Task::none();
                 };
@@ -12551,6 +12595,7 @@ impl App {
                         let mut view = RepoView::new(opened.backend, opened.snapshot);
                         view.ref_filter = opened.filter;
                         view.folders_collapsed = opened.folders;
+                        view.column_widths = column_widths;
                         TabState::Ready(Box::new(view))
                     }
                     Err(failure) => TabState::Failed {
@@ -16767,19 +16812,19 @@ pub(crate) mod tests {
         let mut app = ready_app(&["c"]);
         // Without a press nothing changes.
         let _ = app.update(Message::ColumnDragged(40.0));
-        assert_eq!(app.settings.appearance.graph_columns.refs, 200.0);
+        assert_eq!(app.active_view_mut().unwrap().column_widths.refs, 200.0);
 
         // Date and SHA have a fixed width: a drag does nothing (fix
         // 2026-11-12).
         for column in [ColumnId::Date, ColumnId::Sha] {
-            let before = app.settings.appearance.graph_columns;
+            let before = app.active_view_mut().unwrap().column_widths;
             let _ = app.update(Message::ColumnDragStarted {
                 column,
                 origin: 100.0,
             });
             assert!(app.column_drag.is_none(), "{column:?}");
             let _ = app.update(Message::ColumnDragged(30.0));
-            assert_eq!(app.settings.appearance.graph_columns, before);
+            assert_eq!(app.active_view_mut().unwrap().column_widths, before);
         }
         // Every other handle, Commit message included, changes only its own
         // column (M11-16).
@@ -16788,10 +16833,10 @@ pub(crate) mod tests {
             (ColumnId::Message, 400.0),
             (ColumnId::Author, 130.0),
         ] {
-            let before = app.settings.appearance.graph_columns;
+            let before = app.active_view_mut().unwrap().column_widths;
             let _ = app.update(Message::ColumnDragStarted { column, origin });
             let _ = app.update(Message::ColumnDragged(30.0));
-            let after = app.settings.appearance.graph_columns;
+            let after = app.active_view_mut().unwrap().column_widths;
             assert_eq!(after.width(column, 0.0), Some(origin + 30.0), "{column:?}");
             for other in ColumnId::ALL.into_iter().filter(|c| *c != column) {
                 assert_eq!(
@@ -16803,7 +16848,10 @@ pub(crate) mod tests {
             // No upper limit: the table scrolls.
             let _ = app.update(Message::ColumnDragged(2000.0));
             assert_eq!(
-                app.settings.appearance.graph_columns.width(column, 0.0),
+                app.active_view_mut()
+                    .unwrap()
+                    .column_widths
+                    .width(column, 0.0),
                 Some(origin + 2000.0)
             );
             let _ = app.update(Message::ColumnDragged(-5000.0));
@@ -16813,7 +16861,10 @@ pub(crate) mod tests {
                 MIN_WIDTH
             };
             assert_eq!(
-                app.settings.appearance.graph_columns.width(column, 0.0),
+                app.active_view_mut()
+                    .unwrap()
+                    .column_widths
+                    .width(column, 0.0),
                 Some(min)
             );
             let _ = app.update(Message::ColumnDragEnded);
@@ -16828,7 +16879,7 @@ pub(crate) mod tests {
         let _ = app.update(Message::ColumnDragged(-100.0));
         let _ = app.update(Message::ColumnDragEnded);
         assert_eq!(
-            app.settings.appearance.graph_columns.graph,
+            app.active_view_mut().unwrap().column_widths.graph,
             Some(crate::ui::MIN_GRAPH_WIDTH)
         );
     }
@@ -16900,13 +16951,13 @@ pub(crate) mod tests {
         assert_eq!(app.settings.appearance, before);
         // "Reset column widths" restores the widths (the message's too),
         // not the visibility.
-        app.settings.appearance.graph_columns.refs = 90.0;
-        app.settings.appearance.graph_columns.message = 500.0;
-        app.settings.appearance.graph_columns.graph = Some(200.0);
+        app.active_view_mut().unwrap().column_widths.refs = 90.0;
+        app.active_view_mut().unwrap().column_widths.message = 500.0;
+        app.active_view_mut().unwrap().column_widths.graph = Some(200.0);
         let _ = app.update(Message::GraphColumnMenu(iced::Point::new(900.0, 90.0)));
         let _ = app.update(Message::MenuSelected(4));
         assert_eq!(
-            app.settings.appearance.graph_columns,
+            app.active_view_mut().unwrap().column_widths,
             crate::graph_columns::ColumnWidths::default()
         );
         assert!(!app.settings.appearance.graph_sha);
@@ -16921,9 +16972,9 @@ pub(crate) mod tests {
                 column,
                 viewport: 1200.0,
             });
-            app.settings
-                .appearance
-                .graph_columns
+            app.active_view_mut()
+                .unwrap()
+                .column_widths
                 .width(column, 0.0)
                 .unwrap_or_default()
         };
@@ -16936,16 +16987,16 @@ pub(crate) mod tests {
         let name = crate::overlay::text_width("Ana Lyst", 13.0);
         assert!(author > name + 8.0 && author < name + 12.0, "{author}");
         // Date and SHA: a double click changes nothing (fixed width).
-        let before = app.settings.appearance.graph_columns;
+        let before = app.active_view_mut().unwrap().column_widths;
         for column in [ColumnId::Date, ColumnId::Sha] {
             let _ = app.update(Message::ColumnFit {
                 column,
                 viewport: 1200.0,
             });
-            assert_eq!(app.settings.appearance.graph_columns, before);
+            assert_eq!(app.active_view_mut().unwrap().column_widths, before);
         }
         // Commit message: back to "fill".
-        app.settings.appearance.graph_columns.message = 700.0;
+        app.active_view_mut().unwrap().column_widths.message = 700.0;
         assert_eq!(fit(&mut app, ColumnId::Message), MIN_MESSAGE_WIDTH);
         // Graph: the lanes of the layout, at most half the viewport.
         let lanes = app.tabs[0].view().unwrap().snapshot.layout.max_width;
@@ -16957,7 +17008,10 @@ pub(crate) mod tests {
             column: ColumnId::Graph,
             viewport: 100.0,
         });
-        assert_eq!(app.settings.appearance.graph_columns.graph, Some(50.0));
+        assert_eq!(
+            app.active_view_mut().unwrap().column_widths.graph,
+            Some(50.0)
+        );
     }
 
     #[test]
@@ -25706,6 +25760,217 @@ pub(crate) mod tests {
         let _ = app.update(Message::FolderToggled("local:feature".into()));
         let _ = app.update(Message::FolderToggled("remote:origin".into()));
         assert!(app.current_session().collapsed_folders.is_empty());
+    }
+
+    /// A real, empty repository at `dir/name` (distinct roots per tab).
+    fn empty_repo(dir: &std::path::Path, name: &str) -> PathBuf {
+        let root = dir.join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        root
+    }
+
+    /// Opens `root` like "Open repository" does and lets it finish loading
+    /// (mock snapshot); returns the tab.
+    fn open_repo(app: &mut App, root: &std::path::Path) -> TabId {
+        let _ = app.update(Message::FolderPicked(Some(root.to_path_buf())));
+        let tab = &app.tabs[app.active];
+        let (id, generation) = (tab.id, tab.generation);
+        let snapshot = Arc::clone(&ready_app(&["c"]).tabs[0].view().unwrap().snapshot);
+        let backend: Arc<dyn GitBackend> = Arc::new(GixBackend::open_root(root).unwrap());
+        let _ = app.update(Message::RepoOpened {
+            tab: id,
+            generation,
+            result: Ok(Opened {
+                backend,
+                snapshot,
+                filter: Default::default(),
+                folders: Default::default(),
+            }),
+        });
+        id
+    }
+
+    fn widths_of(app: &App, tab: TabId) -> crate::graph_columns::ColumnWidths {
+        let tab = app.tabs.iter().find(|t| t.id == tab).unwrap();
+        tab.view().unwrap().column_widths
+    }
+
+    fn root_of(app: &App, tab: TabId) -> PathBuf {
+        let tab = app.tabs.iter().find(|t| t.id == tab).unwrap();
+        tab.view().unwrap().backend.path().to_path_buf()
+    }
+
+    fn drag(app: &mut App, column: crate::graph_columns::ColumnId, origin: f32, delta: f32) {
+        let _ = app.update(Message::ColumnDragStarted { column, origin });
+        let _ = app.update(Message::ColumnDragged(delta));
+        let _ = app.update(Message::ColumnDragEnded);
+    }
+
+    /// ADR-063 (finding #63): every repository has its own column widths.
+    #[test]
+    fn column_widths_are_kept_per_repository() {
+        use crate::graph_columns::{ColumnId, ColumnWidths};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(Session::default()));
+        let a = open_repo(&mut app, &empty_repo(dir.path(), "a"));
+        let b = open_repo(&mut app, &empty_repo(dir.path(), "b"));
+        assert_eq!(app.tabs.len(), 2);
+
+        // Narrowing the Graph in A leaves B untouched.
+        let _ = app.update(Message::TabSelected(a));
+        drag(&mut app, ColumnId::Graph, 120.0, -60.0);
+        assert_eq!(widths_of(&app, a).graph, Some(60.0));
+        assert_eq!(widths_of(&app, b), ColumnWidths::default());
+        // Switching back and forth changes nothing.
+        for tab in [b, a, b, a] {
+            let _ = app.update(Message::TabSelected(tab));
+            assert_eq!(widths_of(&app, a).graph, Some(60.0));
+            assert_eq!(widths_of(&app, b), ColumnWidths::default());
+        }
+        // Only A is stored; B has the defaults and no entry.
+        let stored = app.current_session().graph_columns;
+        assert_eq!(stored.keys().collect::<Vec<_>>(), [&root_of(&app, a)]);
+        assert_eq!(app.session.graph_columns, stored, "saved after the drag");
+
+        // A double click on a border changes only the active repository.
+        let _ = app.update(Message::TabSelected(b));
+        let _ = app.update(Message::ColumnFit {
+            column: ColumnId::Author,
+            viewport: 1200.0,
+        });
+        assert_ne!(widths_of(&app, b).author, ColumnWidths::default().author);
+        assert_eq!(widths_of(&app, a).author, ColumnWidths::default().author);
+        assert_eq!(app.session.graph_columns.len(), 2);
+    }
+
+    /// A drag belongs to the tab it started in: switching tabs with the
+    /// keyboard meanwhile never resizes the other repository.
+    #[test]
+    fn a_column_drag_stays_with_its_tab() {
+        use crate::graph_columns::{ColumnId, ColumnWidths};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(Session::default()));
+        let a = open_repo(&mut app, &empty_repo(dir.path(), "a"));
+        let b = open_repo(&mut app, &empty_repo(dir.path(), "b"));
+        let _ = app.update(Message::TabSelected(a));
+        let _ = app.update(Message::ColumnDragStarted {
+            column: ColumnId::Refs,
+            origin: 200.0,
+        });
+        let _ = app.update(Message::ColumnDragged(-50.0));
+        let _ = app.update(checked(Shortcut::NextTab, false));
+        assert_eq!(app.active_tab().unwrap().id, b);
+        let _ = app.update(Message::ColumnDragged(-100.0));
+        let _ = app.update(Message::ColumnDragEnded);
+        assert_eq!(widths_of(&app, a).refs, 100.0);
+        assert_eq!(widths_of(&app, b), ColumnWidths::default());
+        assert!(app.session.graph_columns.contains_key(&root_of(&app, a)));
+
+        // The tab is closed during a drag: nothing else changes.
+        let _ = app.update(Message::ColumnDragStarted {
+            column: ColumnId::Refs,
+            origin: 200.0,
+        });
+        let _ = app.update(Message::TabClosed(b));
+        let _ = app.update(Message::ColumnDragged(40.0));
+        let _ = app.update(Message::ColumnDragEnded);
+        assert_eq!(widths_of(&app, a).refs, 100.0);
+    }
+
+    #[test]
+    fn column_widths_survive_closing_the_tab_and_a_restart() {
+        use crate::graph_columns::{ColumnId, ColumnWidths};
+        let dir = tempfile::tempdir().unwrap();
+        let (root_a, root_b) = (empty_repo(dir.path(), "a"), empty_repo(dir.path(), "b"));
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(Session::default()));
+        let a = open_repo(&mut app, &root_a);
+        drag(&mut app, ColumnId::Refs, 200.0, -80.0);
+        let b = open_repo(&mut app, &root_b);
+        drag(&mut app, ColumnId::Message, 300.0, 100.0);
+        let (widths_a, widths_b) = (widths_of(&app, a), widths_of(&app, b));
+        assert_eq!((widths_a.refs, widths_b.message), (120.0, 400.0));
+
+        // Closed and opened again without a restart: the widths are back.
+        let _ = app.update(Message::TabClosed(a));
+        assert!(app.tabs.iter().all(|t| t.id != a));
+        assert_eq!(app.session.graph_columns.len(), 2, "kept after closing");
+        let a = open_repo(&mut app, &root_a);
+        assert_eq!(widths_of(&app, a), widths_a);
+
+        // A repository never resized starts with the defaults, although
+        // others were resized.
+        let c = open_repo(&mut app, &empty_repo(dir.path(), "c"));
+        assert_eq!(widths_of(&app, c), ColumnWidths::default());
+
+        // Restart: the session file brings back the widths of every
+        // repository.
+        let text = session::to_json(&app.current_session());
+        let restored = session::parse(&text).unwrap();
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(restored));
+        let a = open_repo(&mut app, &root_a);
+        let b = open_repo(&mut app, &root_b);
+        assert_eq!(widths_of(&app, a), widths_a);
+        assert_eq!(widths_of(&app, b), widths_b);
+    }
+
+    #[test]
+    fn reset_column_widths_resets_only_the_active_repository() {
+        use crate::graph_columns::{ColumnId, ColumnWidths};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(Session::default()));
+        let a = open_repo(&mut app, &empty_repo(dir.path(), "a"));
+        drag(&mut app, ColumnId::Author, 130.0, 50.0);
+        let b = open_repo(&mut app, &empty_repo(dir.path(), "b"));
+        drag(&mut app, ColumnId::Author, 130.0, 70.0);
+        let _ = app.update(Message::GraphColumnsReset);
+        assert_eq!(widths_of(&app, b), ColumnWidths::default());
+        assert_eq!(widths_of(&app, a).author, 180.0);
+        // The reset repository leaves the session, the other one stays.
+        assert_eq!(
+            app.session.graph_columns.keys().collect::<Vec<_>>(),
+            [&root_of(&app, a)]
+        );
+        // Showing or hiding a column stays global.
+        let _ = app.update(Message::GraphColumnShown(ColumnId::Author, false));
+        assert!(!app.settings.appearance.graph_author);
+        let _ = app.update(Message::TabSelected(a));
+        assert!(!app.settings.appearance.graph_author);
+    }
+
+    /// Widths from the session file are made usable before a tab uses
+    /// them.
+    #[test]
+    fn stored_column_widths_are_sanitized() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = empty_repo(dir.path(), "a");
+        let backend = GixBackend::open_root(&root).unwrap();
+        let mut session = Session::default();
+        session.graph_columns.insert(
+            backend.path().to_path_buf(),
+            crate::graph_columns::ColumnWidths {
+                refs: 5.0,
+                graph: Some(1.0),
+                ..Default::default()
+            },
+        );
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(session));
+        let a = open_repo(&mut app, &root);
+        let widths = widths_of(&app, a);
+        assert_eq!(widths.refs, crate::graph_columns::MIN_WIDTH);
+        assert_eq!(widths.graph, Some(crate::ui::MIN_GRAPH_WIDTH));
     }
 
     #[test]

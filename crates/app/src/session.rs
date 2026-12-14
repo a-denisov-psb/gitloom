@@ -40,6 +40,10 @@ pub struct Session {
     /// repository root (M7-14; default expanded).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub collapsed_folders: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
+    /// Graph column widths per repository root (ADR-063). Repositories
+    /// with the default widths have no entry; entries outlive the tab.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub graph_columns: std::collections::BTreeMap<PathBuf, crate::graph_columns::ColumnWidths>,
     /// Languages chosen for single files (ADR-057): repository root →
     /// repository-relative path with `/` → syntax name. Only open
     /// repositories are written, so the entries live as long as the tab.
@@ -98,6 +102,7 @@ impl Default for Session {
             pull_mode: PullModeSetting::default(),
             ref_filters: Default::default(),
             collapsed_folders: Default::default(),
+            graph_columns: Default::default(),
             language_overrides: Default::default(),
             update: Default::default(),
         }
@@ -148,6 +153,9 @@ pub fn parse(text: &str) -> Result<Session, ParseError> {
         serde_json::from_value(value).map_err(|e| ParseError::Invalid(e.to_string()))?;
     session.recent.truncate(MAX_RECENT);
     session.panes = session.panes.sanitized();
+    for widths in session.graph_columns.values_mut() {
+        *widths = widths.sanitized(crate::ui::MIN_GRAPH_WIDTH);
+    }
     if session.active >= session.tabs.len() {
         session.active = 0;
     }
@@ -289,6 +297,46 @@ mod tests {
         assert!(!text.contains("language_overrides"));
         // Files written before the field existed load.
         assert_eq!(parse(&text), Ok(session));
+    }
+
+    /// ADR-063: widths per repository root; files without them load.
+    #[test]
+    fn graph_columns_are_stored_per_repository() {
+        let mut session = sample();
+        let widths = crate::graph_columns::ColumnWidths {
+            refs: 150.0,
+            graph: Some(84.0),
+            ..Default::default()
+        };
+        session.graph_columns.insert(PathBuf::from("/a"), widths);
+        let text = to_json(&session);
+        assert!(text.contains("\"graph_columns\""));
+        assert_eq!(parse(&text), Ok(session.clone()));
+        session.graph_columns.clear();
+        let text = to_json(&session);
+        assert!(!text.contains("graph_columns"));
+        // Files written before the field existed load.
+        assert_eq!(parse(&text), Ok(session));
+    }
+
+    #[test]
+    fn stored_graph_columns_are_sanitized() {
+        let mut session = sample();
+        session.graph_columns.insert(
+            PathBuf::from("/a"),
+            crate::graph_columns::ColumnWidths {
+                refs: 1.0,
+                graph: Some(-5.0),
+                message: 0.0,
+                author: 2.0,
+            },
+        );
+        let parsed = parse(&to_json(&session)).unwrap();
+        let widths = parsed.graph_columns[&PathBuf::from("/a")];
+        assert_eq!(widths.refs, crate::graph_columns::MIN_WIDTH);
+        assert_eq!(widths.graph, Some(crate::ui::MIN_GRAPH_WIDTH));
+        assert_eq!(widths.message, crate::graph_columns::MIN_MESSAGE_WIDTH);
+        assert_eq!(widths.author, crate::graph_columns::MIN_WIDTH);
     }
 
     #[test]

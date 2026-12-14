@@ -3432,7 +3432,7 @@ mod tests {
         for message in messages(&app, drag, border) {
             let _ = app.update(message);
         }
-        assert_eq!(app.settings.appearance.graph_columns.refs, 240.0);
+        assert_eq!(app.tabs[0].view_mut().unwrap().column_widths.refs, 240.0);
         assert!(app.column_drag.is_none());
 
         // Double click on the moved border: optimal width.
@@ -3452,7 +3452,7 @@ mod tests {
         for message in produced {
             let _ = app.update(message);
         }
-        let refs = app.settings.appearance.graph_columns.refs;
+        let refs = app.tabs[0].view_mut().unwrap().column_widths.refs;
         // The widest pill group: "feature".
         let pill = crate::overlay::text_width("feature", 12.0) + 14.0;
         assert!(refs > pill && refs < 200.0, "{refs}");
@@ -3476,7 +3476,7 @@ mod tests {
     #[test]
     fn graph_table_scrolls_header_and_rows_together() {
         let mut app = crate::app::tests::graph_app();
-        app.settings.appearance.graph_columns.message = 1500.0;
+        app.tabs[0].view_mut().unwrap().column_widths.message = 1500.0;
         let positions = |app: &App| {
             let id = app.tabs[0].view().unwrap().graph_scroll_id.clone();
             let mut sim = simulator(app);
@@ -4603,14 +4603,14 @@ mod tests {
             } else {
                 crate::settings::ThemeChoice::theme("dusk")
             };
-            app.settings.appearance.graph_columns = crate::graph_columns::ColumnWidths {
+            app.tabs[0].view_mut().unwrap().column_widths = crate::graph_columns::ColumnWidths {
                 refs: 120.0,
                 graph: Some(crate::ui::MIN_GRAPH_WIDTH),
                 author: 180.0,
                 ..Default::default()
             };
             snapshot(&app, &format!("graph-columns-narrow-{theme}"));
-            app.settings.appearance.graph_columns.graph = Some(160.0);
+            app.tabs[0].view_mut().unwrap().column_widths.graph = Some(160.0);
             snapshot(&app, &format!("graph-columns-wide-{theme}"));
         }
     }
@@ -4641,7 +4641,7 @@ mod tests {
                     (full / 2.0, "half"),
                     (crate::ui::MIN_GRAPH_WIDTH, "min"),
                 ] {
-                    app.settings.appearance.graph_columns.graph = Some(width);
+                    app.tabs[0].view_mut().unwrap().column_widths.graph = Some(width);
                     snapshot_sized(
                         &app,
                         &format!("graph-overflow-{fixture}-{name}-{theme}"),
@@ -4666,8 +4666,8 @@ mod tests {
             let mut app = crate::app::tests::graph_app();
             app.settings.appearance.theme = choice.clone();
             snapshot(&app, &format!("graph-scroll-fill-{theme}"));
-            app.settings.appearance.graph_columns.message = 900.0;
-            app.settings.appearance.graph_columns.author = 260.0;
+            app.tabs[0].view_mut().unwrap().column_widths.message = 900.0;
+            app.tabs[0].view_mut().unwrap().column_widths.author = 260.0;
             let _ = app.update(Message::GraphHScrolled {
                 offset: 280.0,
                 max: 560.0,
@@ -5023,9 +5023,10 @@ mod tests {
             });
         }
         view.snapshot = std::sync::Arc::new(snapshot);
-        app.settings
-            .appearance
-            .graph_columns
+        app.tabs[0]
+            .view_mut()
+            .unwrap()
+            .column_widths
             .set(crate::graph_columns::ColumnId::Message, 1600.0);
         app.panes.set_position(position);
         let _ = app.update(Message::WindowResized(iced::Size::new(SIZE.0, SIZE.1)));

@@ -344,8 +344,6 @@ pub struct Appearance {
     pub avatars: bool,
     /// Labels under the toolbar icons (M10-08); on by default.
     pub toolbar_labels: bool,
-    /// Widths of the graph table columns (M11-02).
-    pub graph_columns: crate::graph_columns::ColumnWidths,
     /// "Show commit author / date and time / SHA in graph" (M11-03).
     pub graph_author: bool,
     pub graph_date: bool,
@@ -364,7 +362,6 @@ impl Default for Appearance {
             zoom_percent: ZOOM_DEFAULT,
             avatars: false,
             toolbar_labels: true,
-            graph_columns: crate::graph_columns::ColumnWidths::default(),
             graph_author: true,
             graph_date: true,
             graph_sha: true,
@@ -1298,6 +1295,23 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// ADR-063: the former global column widths are ignored, everything
+    /// else of the file stays.
+    #[test]
+    fn former_global_column_widths_are_ignored() {
+        let old = parse(
+            r#"{"appearance": {"theme": "dusk", "graph_sha": false,
+                "graph_columns": {"refs": 90, "graph": 40, "message": 500, "author": 70}},
+               "general": {"auto_fetch_minutes": 7}}"#,
+        )
+        .unwrap();
+        assert_eq!(old.appearance.theme, ThemeChoice::theme("dusk"));
+        assert!(!old.appearance.graph_sha);
+        assert!(old.appearance.graph_author);
+        assert_eq!(old.general.auto_fetch_minutes, 7);
+        assert!(!to_json(&old).contains("graph_columns"));
+    }
+
     #[test]
     fn older_files_have_no_editor() {
         // Files written before M8-07 have no editor: none.
@@ -1533,8 +1547,6 @@ mod tests {
         settings.tools.editor = Some(VSCODE_ID.into());
         settings.tools.terminal_command = "alacritty --working-directory {path}".into();
         settings.diff.view_mode = DiffMode::Split;
-        settings.appearance.graph_columns.refs = 150.0;
-        settings.appearance.graph_columns.graph = Some(84.0);
         settings.appearance.graph_sha = false;
         settings
     }
