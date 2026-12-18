@@ -14183,6 +14183,7 @@ pub fn editor_entry(editor_command: &str, path: &str, deleted: bool) -> MenuEntr
         hint: reason,
         look: Default::default(),
     }
+    .with_icon(crate::icons::Icon::Editor)
 }
 
 /// "Open in external editor" for a file of a commit (M19-02, ADR-061):
@@ -14215,6 +14216,7 @@ pub fn commit_editor_entry(
         hint: reason.map(str::to_owned),
         look: Default::default(),
     }
+    .with_icon(crate::icons::Icon::Editor)
 }
 
 /// Title of a warning for an action that cannot run now (M19-03).
@@ -25552,6 +25554,174 @@ pub(crate) mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Every context menu the app builds, opened on a Git flow repository
+    /// with a tag, a submodule, a stash and file changes of every kind in
+    /// every list (finding #64, update 26: icons and shortcuts are checked
+    /// across all of them). The menus are opened like the app does.
+    pub(crate) fn every_menu() -> Vec<(String, ContextMenu)> {
+        let at = iced::Point::ORIGIN;
+        let mut app = flow_app();
+        {
+            let view = app.tabs[0].view_mut().unwrap();
+            let mut snapshot = (*view.snapshot).clone();
+            snapshot.refs.push(git_core::Reference {
+                name: "v1.0".into(),
+                kind: git_core::RefKind::Tag,
+                target: "c".into(),
+                is_head: false,
+                upstream: None,
+                ahead_behind: None,
+            });
+            view.snapshot = Arc::new(snapshot);
+            view.submodules = vec![submodule(
+                "libs/sub",
+                git_core::submodule::SubmoduleState::Current,
+            )];
+        }
+        let snapshot = Arc::clone(&app.tabs[0].view().unwrap().snapshot);
+        let mut messages: Vec<(String, Message)> = Vec::new();
+        for r in &snapshot.refs {
+            messages.push((
+                format!("ref {}", r.name),
+                Message::BranchContextMenu {
+                    name: r.name.clone(),
+                    kind: r.kind,
+                    position: at,
+                },
+            ));
+        }
+        for id in snapshot.commits.iter().map(|c| c.id.clone()) {
+            messages.push((
+                format!("commit {id}"),
+                Message::CommitContextMenu { id, position: at },
+            ));
+        }
+        for remote in &snapshot.remotes {
+            messages.push((
+                format!("remote {remote}"),
+                Message::RemoteContextMenu {
+                    name: remote.clone(),
+                    position: at,
+                },
+            ));
+        }
+        messages.extend([
+            (
+                "stash".to_owned(),
+                Message::StashContextMenu {
+                    id: "s".into(),
+                    position: at,
+                },
+            ),
+            (
+                "submodule".to_owned(),
+                Message::SubmoduleContextMenu {
+                    path: "libs/sub".into(),
+                    position: at,
+                },
+            ),
+            ("submodules".to_owned(), Message::SubmodulesHeaderMenu(at)),
+            ("gitflow start".to_owned(), Message::FlowStartMenu(at)),
+            ("pull".to_owned(), Message::PullMenu(at)),
+            ("graph columns".to_owned(), Message::GraphColumnMenu(at)),
+            ("identity".to_owned(), Message::IdentityMenu(at)),
+            ("staged header".to_owned(), Message::StagedHeaderMenu(at)),
+        ]);
+        for kind in [
+            git_core::ChangeKind::Added,
+            git_core::ChangeKind::Modified,
+            git_core::ChangeKind::Deleted,
+            git_core::ChangeKind::Untracked,
+            git_core::ChangeKind::Conflicted,
+        ] {
+            for (area, stash) in [
+                (FileArea::Unstaged, None),
+                (FileArea::Staged, None),
+                (FileArea::Commit, None),
+                (FileArea::Commit, Some(git_core::StashPart::Unstaged)),
+            ] {
+                let mut change = file("src/a.rs");
+                change.kind = kind;
+                messages.push((
+                    format!("file {kind:?} {area:?} {stash:?}"),
+                    Message::FileContextMenu {
+                        file: change,
+                        area,
+                        stash,
+                        position: at,
+                    },
+                ));
+            }
+        }
+        let mut menus = Vec::new();
+        for (label, message) in messages {
+            app.context_menu = None;
+            let _ = app.update(message);
+            if let Some(menu) = app.context_menu.take() {
+                menus.push((label, menu));
+            }
+        }
+        // A branch dropped onto another one.
+        let _ = app.update(Message::BranchDragStart {
+            name: "develop".into(),
+            kind: git_core::RefKind::LocalBranch,
+        });
+        let _ = app.update(Message::BranchDropped {
+            name: "main".into(),
+            kind: git_core::RefKind::LocalBranch,
+            position: at,
+        });
+        if let Some(menu) = app.context_menu.take() {
+            menus.push(("drop".to_owned(), menu));
+        }
+        menus
+    }
+
+    /// Finding #64 (update 26): check marks and icons share the column on
+    /// the left, so no menu mixes them; every file menu has the icons of
+    /// the table in ADR-064, the editor entry included, and no copy or
+    /// ignore entry has one.
+    #[test]
+    fn menus_never_mix_checks_and_icons() {
+        use crate::icons::Icon;
+        let menus = every_menu();
+        for name in ["ref develop", "commit c", "drop", "graph columns", "pull"] {
+            assert!(menus.iter().any(|(n, _)| n == name), "{name} not opened");
+        }
+        for (name, menu) in &menus {
+            let checks = menu
+                .entries
+                .iter()
+                .any(|e| matches!(e, MenuEntry::Check { .. }));
+            let icons = menu
+                .entries
+                .iter()
+                .any(|e| e.look().is_some_and(|l| l.icon.is_some()));
+            assert!(!(checks && icons), "{name} mixes check marks and icons");
+        }
+        let file_icon = |label: &str| match label {
+            "Stage" => Some(Icon::Plus),
+            "Unstage" => Some(Icon::Minus),
+            "Discard changes" => Some(Icon::Trash),
+            "Open in external editor" => Some(Icon::Editor),
+            "Open in external diff tool" => Some(Icon::ExternalTool),
+            "File blame" => Some(Icon::Blame),
+            "File history" => Some(Icon::History),
+            "Open file location" => Some(Icon::FolderOpen),
+            _ => None,
+        };
+        let mut file_menus = 0;
+        for (name, menu) in menus.iter().filter(|(n, _)| n.starts_with("file ")) {
+            file_menus += 1;
+            for entry in &menu.entries {
+                if let (Some(label), Some(look)) = (entry.label(), entry.look()) {
+                    assert_eq!(look.icon, file_icon(label), "{name}: {label}");
+                }
+            }
+        }
+        assert_eq!(file_menus, 20);
     }
 
     /// M19-03: every disabled entry of the context menus (file, commit,

@@ -1090,6 +1090,9 @@ fn item_with_hint(label: &str, reason: Option<&str>, message: Message) -> MenuEn
 }
 
 /// File menus like GitKraken's (M13-07): unstaged, staged and commit files.
+/// Stage, unstage, discard, history, blame, the external tools and the
+/// file location have the icons these actions have elsewhere in the app
+/// (ADR-064); copy and ignore entries have none.
 pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
     use crate::app::{DiscardTarget, FileArea};
     use git_core::ChangeKind;
@@ -1116,23 +1119,25 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
     match area {
         FileArea::Unstaged => entries.extend([
-            write("Stage", Some("S"), Message::Stage(file.clone())),
+            write("Stage", Some("S"), Message::Stage(file.clone())).with_icon(Icon::Plus),
             write(
                 "Discard changes",
                 None,
                 Message::Discard(DiscardTarget::File(file.clone())),
             )
+            .with_icon(Icon::Trash)
             .danger(),
             write("Ignore", None, Message::IgnoreFile(path.clone())),
             MenuEntry::Separator,
         ]),
         FileArea::Staged => entries.extend([
-            write("Unstage", Some("U"), Message::Unstage(file.clone())),
+            write("Unstage", Some("U"), Message::Unstage(file.clone())).with_icon(Icon::Minus),
             write(
                 "Discard changes",
                 None,
                 Message::Discard(DiscardTarget::Staged(file.clone())),
             )
+            .with_icon(Icon::Trash)
             .danger(),
             action(
                 "Copy commit message prompt…",
@@ -1153,14 +1158,17 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
     let untracked = file.kind == ChangeKind::Untracked;
     let untracked_hint = untracked.then_some("Untracked files have no history");
     // History of the file (M5-09); from a commit it starts there.
-    entries.push(item_with_hint(
-        "File history",
-        untracked_hint,
-        Message::FileHistoryOpened {
-            path: path.clone(),
-            start: commit.map(str::to_owned),
-        },
-    ));
+    entries.push(
+        item_with_hint(
+            "File history",
+            untracked_hint,
+            Message::FileHistoryOpened {
+                path: path.clone(),
+                start: commit.map(str::to_owned),
+            },
+        )
+        .with_icon(Icon::History),
+    );
     // Blame (M5-10): the working copy, or the file at the commit; a file
     // deleted there is blamed at the parent, where it still exists.
     let (blame_reason, blame_rev) = match (area, file.kind) {
@@ -1176,15 +1184,18 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
         (_, ChangeKind::Deleted) => (None, Some("HEAD".to_owned())),
         _ => (None, None),
     };
-    entries.push(item_with_hint(
-        "File blame",
-        blame_reason,
-        Message::FileBlameOpened {
-            path: path.clone(),
-            start: commit.map(str::to_owned),
-            rev: blame_rev,
-        },
-    ));
+    entries.push(
+        item_with_hint(
+            "File blame",
+            blame_reason,
+            Message::FileBlameOpened {
+                path: path.clone(),
+                start: commit.map(str::to_owned),
+                rev: blame_rev,
+            },
+        )
+        .with_icon(Icon::Blame),
+    );
     entries.push(MenuEntry::Separator);
     // External diff tool (M5/M8): the sides of the diff the row shows,
     // like the diff header button (finding #57).
@@ -1199,25 +1210,27 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
     } else {
         target.as_ref().err().copied()
     };
-    entries.push(item_with_hint(
-        "Open in external diff tool",
-        diff_reason,
-        Message::ExternalDiffFile {
-            // Disabled without a target; the message is never sent then.
-            target: target.unwrap_or(git_core::DiffTarget::Unstaged),
-            path: path.clone(),
-            old_path: file.old_path.clone(),
-        },
-    ));
+    entries.push(
+        item_with_hint(
+            "Open in external diff tool",
+            diff_reason,
+            Message::ExternalDiffFile {
+                // Disabled without a target; the message is never sent then.
+                target: target.unwrap_or(git_core::DiffTarget::Unstaged),
+                path: path.clone(),
+                old_path: file.old_path.clone(),
+            },
+        )
+        .with_icon(Icon::ExternalTool),
+    );
     entries.push(editor);
     // Checked when the entry runs (no file I/O on the UI thread): a file
     // that is not in the working tree shows its nearest folder with a
     // notice (M19-02).
-    entries.push(item_with_hint(
-        "Open file location",
-        None,
-        Message::OpenFileLocation(path),
-    ));
+    entries.push(
+        item_with_hint("Open file location", None, Message::OpenFileLocation(path))
+            .with_icon(Icon::FolderOpen),
+    );
     entries.extend([
         MenuEntry::Separator,
         action("Copy file path", true, Message::CopyToClipboard(copy_path)),
@@ -2184,8 +2197,9 @@ mod tests {
     }
 
     /// Finding #64 (ADR-064): only the main and the dangerous actions have
-    /// an icon; reset, delete, drop stash and discard are in the danger
-    /// tone. Every menu is checked entry by entry.
+    /// an icon (in the file menus too, update 26); reset, delete, drop
+    /// stash and discard are in the danger tone. Every menu is checked
+    /// entry by entry.
     #[test]
     fn icons_and_tones_per_action() {
         use crate::overlay::Tone::{Danger, Normal};
@@ -2289,29 +2303,39 @@ mod tests {
             assert!(seen.iter().any(|l| l == label), "missing {label}");
         }
 
-        // Discard: danger, no icon; the rest of the file menus plain.
-        for area in [crate::app::FileArea::Unstaged, crate::app::FileArea::Staged] {
-            let menu = file_menu(&change(ChangeKind::Modified), area, true, true);
-            for (label, icon, tone) in looks(&menu) {
-                let want = if label == "Discard changes" {
-                    Danger
-                } else {
-                    Normal
-                };
-                assert_eq!((icon, tone), (None, want), "{label}");
+        // File menus (update 26): the icons these actions have elsewhere
+        // in the app; discard in the danger tone; copy and ignore without.
+        // The editor entry comes from the app (`app::editor_entry`).
+        let file_look = |label: &str| -> (Option<Icon>, crate::overlay::Tone) {
+            match label {
+                "Stage" => (Some(Icon::Plus), Normal),
+                "Unstage" => (Some(Icon::Minus), Normal),
+                "Discard changes" => (Some(Icon::Trash), Danger),
+                "Open in external diff tool" => (Some(Icon::ExternalTool), Normal),
+                "File blame" => (Some(Icon::Blame), Normal),
+                "File history" => (Some(Icon::History), Normal),
+                "Open file location" => (Some(Icon::FolderOpen), Normal),
+                _ => (None, Normal),
+            }
+        };
+        for area in [
+            crate::app::FileArea::Unstaged,
+            crate::app::FileArea::Staged,
+            crate::app::FileArea::Commit,
+        ] {
+            for kind in [ChangeKind::Modified, ChangeKind::Conflicted] {
+                let menu = file_menu(&change(kind), area, true, true);
+                for (label, icon, tone) in looks(&menu) {
+                    assert_eq!(
+                        (icon, tone),
+                        file_look(&label),
+                        "{area:?} {kind:?}: {label}"
+                    );
+                }
             }
         }
-        // File, submodule and header menus get no pills and no icons.
-        let plain = [
-            file_menu(
-                &change(ChangeKind::Modified),
-                crate::app::FileArea::Commit,
-                true,
-                true,
-            ),
-            submodule("lib", true),
-            submodules_header(true),
-        ];
+        // Submodule and header menus get no pills and no icons.
+        let plain = [submodule("lib", true), submodules_header(true)];
         for menu in plain.iter() {
             for entry in menu {
                 if let Some(look) = entry.look() {

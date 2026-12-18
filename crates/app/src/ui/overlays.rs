@@ -9,8 +9,8 @@ use iced::{Element, Fill, Font, Length, Padding};
 use crate::app::Message;
 use crate::overlay::{
     drawn_parts, ButtonKind, ContextMenu, FieldKind, Form, ItemLook, LabelPart, MenuEntry, Modal,
-    PillKind, RefPart, Tone, MENU_ICON_GAP, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_SIZE,
-    MENU_PART_GAP, MENU_SHORTCUT_SIZE,
+    PillKind, RefPart, Tone, MENU_ICON_GAP, MENU_ICON_SIZE, MENU_ICON_SLOT, MENU_ITEM_HEIGHT,
+    MENU_LABEL_SIZE, MENU_PART_GAP, MENU_SHORTCUT_SIZE,
 };
 use crate::settings::MenuRefStyle;
 use crate::theme;
@@ -814,24 +814,23 @@ pub fn menu_item<'a>(
     };
     let enabled = *enabled;
     let danger = look.tone == Tone::Danger;
+    let mut line = Row::new().align_y(iced::Center);
+    // The icon column on the left (ADR-064): reserved in every item when
+    // one item of the menu has an icon; items without one leave it empty.
+    if icons > 0.0 {
+        let icon = look.icon.map(|icon| {
+            Element::from(crate::icons::colored(icon, MENU_ICON_SIZE, move |theme| {
+                theme::menu_icon_color(&theme::palette(theme), danger, enabled)
+            }))
+        });
+        line = line.push(icon_slot(icon));
+    }
     // Items never wrap: a wrapped label would overlap the next item.
-    let mut line = row![menu_label(label, look, enabled, style), space::horizontal()];
+    line = line
+        .push(menu_label(label, look, enabled, style))
+        .push(space::horizontal());
     if let Some(shortcut) = shortcut {
         line = line.push(muted(shortcut.clone()).size(MENU_SHORTCUT_SIZE));
-    }
-    // The icon column (finding #64): reserved in every item when one item
-    // of the menu has an icon.
-    if icons > 0.0 {
-        let icon: Element<'_, Message> = match look.icon {
-            Some(icon) => crate::icons::colored(icon, MENU_ICON_SIZE, move |theme| {
-                theme::menu_icon_color(&theme::palette(theme), danger, enabled)
-            })
-            .into(),
-            None => space::horizontal().width(MENU_ICON_SIZE).into(),
-        };
-        line = line
-            .push(space::horizontal().width(MENU_ICON_GAP))
-            .push(icon);
     }
     let item = button(line.align_y(iced::Center))
         .on_press_maybe(on_press.filter(|_| enabled))
@@ -855,6 +854,16 @@ pub fn menu_item<'a>(
         Some(hint) => crate::ui::panel::with_tooltip_text(item.into(), hint.clone()),
         None => item.into(),
     }
+}
+
+/// The icon column of a menu item (ADR-064): `icon` centered in its slot,
+/// then the gap before the label; empty without an icon.
+fn icon_slot(icon: Option<Element<'_, Message>>) -> Element<'_, Message> {
+    let slot = match icon {
+        Some(icon) => container(icon).center_x(MENU_ICON_SLOT),
+        None => container(space::horizontal()).width(MENU_ICON_SLOT),
+    };
+    row![slot, space::horizontal().width(MENU_ICON_GAP)].into()
 }
 
 /// The sample line of Preferences → Appearance → "Names in context
@@ -913,18 +922,19 @@ pub fn context_menu(menu: &ContextMenu, window: iced::Size) -> Element<'_, Messa
     let entries = Column::with_children(menu.entries.iter().enumerate().map(|(index, entry)| {
         match entry {
             MenuEntry::Check { label, checked, .. } => {
-                let mark: Element<'_, Message> = if *checked {
-                    crate::icons::icon(crate::icons::Icon::Check, 13.0).into()
-                } else {
-                    space::horizontal().width(13).into()
-                };
+                // The check mark uses the icon column (ADR-064).
+                let mark = checked.then(|| {
+                    Element::from(crate::icons::icon(
+                        crate::icons::Icon::Check,
+                        MENU_ICON_SIZE,
+                    ))
+                });
                 let line = row![
-                    mark,
+                    icon_slot(mark),
                     text(label)
                         .size(MENU_LABEL_SIZE)
                         .wrapping(text::Wrapping::None),
                 ]
-                .spacing(crate::overlay::MENU_CHECK_WIDTH - 13.0)
                 .align_y(iced::Center);
                 let highlighted = menu.highlighted == Some(index);
                 button(line)

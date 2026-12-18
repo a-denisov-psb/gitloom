@@ -2895,7 +2895,7 @@ mod tests {
         use crate::icons::Icon;
         use crate::overlay::{
             menu_width, pill_width, text_width, ContextMenu, LabelPart, MenuEntry, PillKind,
-            PillLook, RefPart, MENU_ICON_GAP, MENU_ICON_SIZE, MENU_LABEL_SIZE, MENU_MAX_WIDTH,
+            PillLook, RefPart, MENU_ICON_GAP, MENU_ICON_SLOT, MENU_LABEL_SIZE, MENU_MAX_WIDTH,
             MENU_PART_GAP,
         };
         let pills_style = crate::settings::MenuRefStyle::Pills;
@@ -2954,7 +2954,7 @@ mod tests {
         let with_icon = vec![merge.clone().with_icon(Icon::Merge), plain[1].clone()];
         assert_eq!(
             menu_width(&with_icon, pills_style) - without,
-            (MENU_ICON_SIZE + MENU_ICON_GAP).ceil()
+            (MENU_ICON_SLOT + MENU_ICON_GAP).ceil()
         );
         let menu = ContextMenu::styled(iced::Point::new(40.0, 60.0), with_icon, pills_style);
         assert!((0..menu.entries.len()).all(|i| menu.item_fits(i)));
@@ -3004,6 +3004,8 @@ mod tests {
             pills_style,
         ));
         let right = 40.0 + app.context_menu.as_ref().map_or(0.0, |m| m.width);
+        // Menu padding 4, item padding 10, then the icon column (ADR-064).
+        let label_start = 40.0 + 4.0 + 10.0 + MENU_ICON_SLOT + MENU_ICON_GAP;
         let mut sim = simulator(&app);
         for (text, size) in [
             (
@@ -3018,19 +3020,32 @@ mod tests {
             let needed = text_width(text, size);
             assert!(needed <= bounds.width + 0.5, "{text:?} cut off");
             assert!(
-                bounds.x + bounds.width <= right - 4.0 - MENU_ICON_SIZE - MENU_ICON_GAP,
+                bounds.x >= label_start - 0.5,
                 "{text:?} reaches into the icon column"
             );
+            assert!(
+                bounds.x + bounds.width <= right - 4.0,
+                "{text:?} sticks out"
+            );
         }
+        // "Copy SHA" has no icon: its label is aligned with "Merge".
+        let merge = sim
+            .find("Merge")
+            .map(|f| iced_test::selector::Bounded::bounds(&f).x);
+        let copy = sim
+            .find("Copy SHA")
+            .map(|f| iced_test::selector::Bounded::bounds(&f).x);
+        assert_eq!(merge.ok(), copy.ok(), "labels aligned");
     }
 
     /// Finding #64: a branch menu with names in each style (Plain,
     /// Colored, Pills) and icons opened at the bottom right corner stays
-    /// inside the window at zoom 100, 125 and 150 %; every item fits the menu and the labels end before the icon
-    /// column.
+    /// inside the window at zoom 100, 125 and 150 %; every item fits the
+    /// menu and the labels start after the icon column on the left, all
+    /// at the same x (ADR-064).
     #[test]
     fn ref_menu_with_pills_stays_inside_the_window_at_every_zoom() {
-        use crate::overlay::{MenuEntry, MENU_ICON_GAP, MENU_ICON_SIZE};
+        use crate::overlay::{MenuEntry, MENU_ICON_GAP, MENU_ICON_SLOT};
         let mut app = crate::app::tests::flow_app();
         drop(simulator(&app));
         let _ = app.update(Message::WindowResized(iced::Size::new(SIZE.0, SIZE.1)));
@@ -3069,7 +3084,9 @@ mod tests {
                 origin.y + menu.height() <= window.height || origin.y == 0.0,
                 "{percent} %: bottom"
             );
-            let label_end = origin.x + menu.width - 4.0 - MENU_ICON_SIZE - MENU_ICON_GAP;
+            // Labels start after the icon column, all at the same x.
+            let label_start = origin.x + 4.0 + 10.0 + MENU_ICON_SLOT + MENU_ICON_GAP;
+            let label_end = origin.x + menu.width - 4.0;
             let mut sim = iced_test::Simulator::with_size(
                 settings(),
                 (window.width, window.height),
@@ -3099,10 +3116,14 @@ mod tests {
             for text in [merge.as_str(), rename.as_str(), "Copy branch name"] {
                 let found = sim.find(text).unwrap_or_else(|e| panic!("{text}: {e}"));
                 let bounds = iced_test::selector::Bounded::bounds(&found);
-                assert!(bounds.x >= origin.x, "{percent} %: {text} left of the menu");
+                assert!(
+                    (bounds.x - label_start).abs() <= 0.5,
+                    "{style:?} {percent} %: {text} starts at {} instead of {label_start}",
+                    bounds.x
+                );
                 assert!(
                     bounds.x + bounds.width <= label_end,
-                    "{percent} %: {text} reaches into the icon column"
+                    "{style:?} {percent} %: {text} sticks out of the menu"
                 );
             }
             drop(sim);

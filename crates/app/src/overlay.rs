@@ -468,7 +468,7 @@ pub enum Tone {
 pub struct ItemLook {
     /// Label with ref pills; empty: the plain label.
     pub parts: Vec<LabelPart>,
-    /// Icon on the right of the item.
+    /// Icon in the column on the left of the item (ADR-064).
     pub icon: Option<crate::icons::Icon>,
     pub tone: Tone,
 }
@@ -526,6 +526,7 @@ impl MenuEntry {
     }
 
     /// Look of an item (`None` for checks and separators).
+    #[cfg(test)]
     pub fn look(&self) -> Option<&ItemLook> {
         match self {
             Self::Item { look, .. } => Some(look),
@@ -550,7 +551,7 @@ impl MenuEntry {
         self
     }
 
-    /// The item with `icon` on the right.
+    /// The item with `icon` in the column on the left.
     #[must_use]
     pub fn with_icon(mut self, icon: crate::icons::Icon) -> Self {
         if let Some(look) = self.look_mut() {
@@ -609,8 +610,6 @@ pub const MENU_SHORTCUT_SIZE: f32 = 11.0;
 /// Horizontal space of an item besides its texts: button padding (2 × 10),
 /// menu padding (2 × 4), a little slack for rounding.
 const MENU_ITEM_CHROME: f32 = 20.0 + 8.0 + 4.0;
-/// Room of the check mark column of a [`MenuEntry::Check`] (icon and gap).
-pub const MENU_CHECK_WIDTH: f32 = 20.0;
 /// Gap between a label and its shortcut.
 const MENU_SHORTCUT_GAP: f32 = 16.0;
 
@@ -653,9 +652,12 @@ pub const MENU_PILL_REMOTE_SIZE: f32 = 12.0;
 pub const MENU_PILL_SPACING: f32 = 3.0;
 /// Gap between the parts of a rich label (text parts are drawn trimmed).
 pub const MENU_PART_GAP: f32 = 4.0;
-/// Icon on the right of an item and the gap before it.
+/// Icon column on the left of an item (ADR-064): the icon (or the check
+/// mark of a [`MenuEntry::Check`]), the slot it is centered in, and the
+/// gap before the label.
 pub const MENU_ICON_SIZE: f32 = 14.0;
-pub const MENU_ICON_GAP: f32 = 12.0;
+pub const MENU_ICON_SLOT: f32 = 16.0;
+pub const MENU_ICON_GAP: f32 = 8.0;
 
 /// Lane color ids of `feature/x` and `develop` in the sample line of
 /// Preferences → Appearance → "Names in context menus".
@@ -756,14 +758,17 @@ fn label_width(label: &str, look: &ItemLook, style: MenuRefStyle) -> f32 {
     }
 }
 
-/// Room of the icon column: reserved in every item of a menu in which
-/// one item has an icon, so labels, shortcuts and icons line up.
+/// Room of the icon column on the left: reserved in every item of a menu
+/// in which one item has an icon or a check mark, so the labels stay
+/// aligned (ADR-064).
 pub fn icon_column(entries: &[MenuEntry]) -> f32 {
-    let any = entries
-        .iter()
-        .any(|entry| entry.look().is_some_and(|look| look.icon.is_some()));
+    let any = entries.iter().any(|entry| match entry {
+        MenuEntry::Item { look, .. } => look.icon.is_some(),
+        MenuEntry::Check { .. } => true,
+        MenuEntry::Separator => false,
+    });
     if any {
-        MENU_ICON_SIZE + MENU_ICON_GAP
+        MENU_ICON_SLOT + MENU_ICON_GAP
     } else {
         0.0
     }
@@ -797,7 +802,7 @@ pub fn menu_width(entries: &[MenuEntry], style: MenuRefStyle) -> f32 {
                 ..
             } => Some(item_width(label, look, shortcut.as_deref(), icons, style)),
             MenuEntry::Check { label, .. } => {
-                Some(item_width(label, &ItemLook::default(), None, icons, style) + MENU_CHECK_WIDTH)
+                Some(item_width(label, &ItemLook::default(), None, icons, style))
             }
             MenuEntry::Separator => None,
         })
@@ -1236,7 +1241,10 @@ mod tests {
         with.push(
             MenuEntry::item("Revert", Message::Refresh).with_icon(crate::icons::Icon::Revert),
         );
-        assert_eq!(icon_column(&with), MENU_ICON_SIZE + MENU_ICON_GAP);
+        assert_eq!(icon_column(&with), MENU_ICON_SLOT + MENU_ICON_GAP);
+        // Check marks use the same column.
+        let checks = vec![MenuEntry::check("Author", true, Message::Refresh)];
+        assert_eq!(icon_column(&checks), MENU_ICON_SLOT + MENU_ICON_GAP);
     }
 
     #[test]
