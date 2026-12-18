@@ -878,12 +878,27 @@ mod perf {
         )
         .unwrap();
         let hinted = start.elapsed();
+        let start = std::time::Instant::now();
+        let avoided = crate::layout_with(
+            &commits,
+            &order,
+            &crate::LayoutOptions {
+                hints: Some(crate::LaneHints { commits: &hints }),
+                avoid_crossings: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let avoiding = start.elapsed();
         eprintln!(
-            "{} commits, {} segments: classify {classified:?}, default layout {default:?} ({} lanes), Git flow layout {hinted:?} ({} lanes)",
+            "{} commits, {} segments: classify {classified:?}, default layout {default:?} ({} lanes), Git flow layout {hinted:?} ({} lanes, {} crossings), avoiding crossings {avoiding:?} ({} lanes, {} crossings)",
             commits.len(),
             result.segments.len(),
             plain.max_width,
             grouped.max_width,
+            crate::crossings(&grouped),
+            avoided.max_width,
+            crate::crossings(&avoided),
         );
         assert!(result.segments.iter().all(|s| s.kind != FlowKind::Unknown));
     }

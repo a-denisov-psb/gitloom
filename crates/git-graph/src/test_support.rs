@@ -145,6 +145,17 @@ pub fn verify_hinted(commits: &[GraphCommit], order: &[Id], layout: &Layout) {
     verify_with(commits, order, None, layout, false);
 }
 
+/// Like [`verify`] with a WIP row, for layouts whose node may sit in any
+/// incoming lane (lane hints, [`crate::LayoutOptions::avoid_crossings`]).
+pub fn verify_any_incoming(
+    commits: &[GraphCommit],
+    order: &[Id],
+    wip: Option<Wip>,
+    layout: &Layout,
+) {
+    verify_with(commits, order, wip, layout, false);
+}
+
 fn verify_with(
     commits: &[GraphCommit],
     order: &[Id],
