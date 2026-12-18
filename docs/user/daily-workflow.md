@@ -65,6 +65,7 @@ With the details panel at the bottom, **Unstaged Files** and **Staged Files** si
 - Hover a file for **Stage** / **Unstage** and **Discard**; or right click it.
 - **Stage all changes** / **Unstage all changes**, Ctrl+Shift+S / Ctrl+Shift+U.
 - With a file's diff open: **S** stages it, **U** unstages it; the next file's diff opens.
+- While a context menu is open, the key shown next to an entry runs it, for example S for Stage in a file's menu.
 - In the diff: **Stage hunk** in a hunk header (Hunk view) or **Stage block** above a change (Inline, Split), or select lines (click, Shift+click, Ctrl+click; in Split removed lines on the left, added lines on the right) and **Stage selected lines**.
 - **Discard** works per file, hunk, selected lines or for all changes. It always asks first and can be undone (Ctrl+Z). "Discard all" with staged changes asks whether to discard those too.
 - File menus are ordered like GitKraken's. Unstaged: **Stage**, **Discard changes**, **Ignore** (adds the file to `.gitignore`); staged: **Unstage**, **Discard changes** (staged and unstaged changes of the file, back to HEAD; undoable), **Copy commit message prompt…**. All file menus, also in the commit details: **File history**, **File blame**, **Open in external diff tool**, **Open in external editor**, **Open file location**, **Copy file path**.

@@ -6,6 +6,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Added
 
+- Preferences → Appearance → **Names in context menus**: branch, remote branch and tag names inside menu entries can be Plain, Colored (bold, in the lane color of the branch; the default) or Pills (framed, like in the graph).
 - **Folder** in the toolbar (between Editor and the gear) opens the repository in your file manager, like Alt+O.
 - A Git lock file left behind by a crashed program no longer has to be deleted by hand: the "… failed" dialog shows the lock file's path and age and offers **Delete lock & retry**, which deletes the file and runs the same operation again. The button is disabled, with the reason as tooltip, while any Git process is running (named with its PID) or Gitloom is still busy in that repository; only `*.lock` files inside the repository's `.git` folder are ever deleted. If the file cannot be deleted (for example because another program holds it open), a message says why and the dialog stays open.
 - Opening a folder that is not a Git repository is no longer a dead end: next to "Retry" the message offers **Initialize repository here…** (the init dialog set to exactly that folder; its files are kept, the new repository opens in the same tab), and when the folder lies inside a repository, "Repository found in …" with **Open <name>** (focuses the tab if that repository is already open). A subfolder of a repository now shows this message instead of opening the repository silently; a linked worktree or submodule (`.git` file) opens at its root as before.
@@ -81,7 +82,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Changed
 
-- Context menus are easier to scan: branch, remote branch and tag names inside menu entries are pills in the same lane color as in the graph (the graph pills now use the lane color too), the main actions (checkout, merge, rebase, fast-forward, cherry-pick, revert, reset, delete, stash pop and drop) have an icon on the right, and reset, delete, drop stash and discard are drawn in red. No entry was removed or moved.
+- Context menus are easier to scan: the main actions (checkout, merge, rebase, fast-forward, cherry-pick, revert, reset, delete, stash pop and drop) and, in the file menus, stage, unstage, discard, open in editor, open in diff tool, blame, history and open file location have an icon on the left, and reset, delete, drop stash and discard are drawn in red. The graph's branch and tag labels now use the lane color of their branch. No entry was removed or moved.
+- While a context menu is open, the key it shows next to an entry (for example S for Stage) runs that entry; before, such keys did nothing.
 - Graph column widths are now kept per repository instead of globally: narrowing a column in one tab no longer affects other repositories. Previously set widths are reset once to the defaults.
 - Switching tabs closes the diff, blame and file history of the tab you leave, so coming back shows the graph (a conflict view with unsaved picks or edits stays open).
 - The Unstaged and Staged file lists sit in the same framed area as the file list of the commit details, with the panel at the right and at the bottom.

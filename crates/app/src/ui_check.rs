@@ -2835,7 +2835,7 @@ mod tests {
             .map(|label| MenuEntry::item(*label, Message::DismissNotice))
             .chain([MenuEntry::Item {
                 label: "Fetch all remotes now".into(),
-                shortcut: Some("Ctrl+Alt+Shift+L".into()),
+                shortcut: Some(crate::overlay::MenuShortcut::note("Ctrl+Alt+Shift+L")),
                 enabled: true,
                 message: Box::new(Message::DismissNotice),
                 hint: None,
@@ -2895,10 +2895,12 @@ mod tests {
         use crate::icons::Icon;
         use crate::overlay::{
             menu_width, pill_width, text_width, ContextMenu, LabelPart, MenuEntry, PillKind,
-            PillLook, RefPart, MENU_ICON_GAP, MENU_ICON_SIZE, MENU_LABEL_SIZE, MENU_MAX_WIDTH,
+            PillLook, RefPart, MENU_ICON_GAP, MENU_ICON_SLOT, MENU_LABEL_SIZE, MENU_MAX_WIDTH,
             MENU_PART_GAP,
         };
+        let pills_style = crate::settings::MenuRefStyle::Pills;
         let mut app = ready_app(&["c"]);
+        app.settings.appearance.menu_ref_style = pills_style;
         drop(simulator(&app));
         let pill = |name: &str, kind, look| {
             LabelPart::Ref(RefPart {
@@ -2939,7 +2941,7 @@ mod tests {
             merge.clone(),
             MenuEntry::item("Copy SHA", Message::DismissNotice),
         ];
-        let without = menu_width(&plain);
+        let without = menu_width(&plain, pills_style);
         assert!(without >= label, "{without} < {label}");
         assert!(
             pill_width(&RefPart {
@@ -2951,10 +2953,10 @@ mod tests {
         );
         let with_icon = vec![merge.clone().with_icon(Icon::Merge), plain[1].clone()];
         assert_eq!(
-            menu_width(&with_icon) - without,
-            (MENU_ICON_SIZE + MENU_ICON_GAP).ceil()
+            menu_width(&with_icon, pills_style) - without,
+            (MENU_ICON_SLOT + MENU_ICON_GAP).ceil()
         );
-        let menu = ContextMenu::new(iced::Point::new(40.0, 60.0), with_icon);
+        let menu = ContextMenu::styled(iced::Point::new(40.0, 60.0), with_icon, pills_style);
         assert!((0..menu.entries.len()).all(|i| menu.item_fits(i)));
         assert_eq!(
             menu.entries[0].label(),
@@ -2973,7 +2975,7 @@ mod tests {
             ])
             .with_icon(Icon::Rebase);
         let full = long_entry.label().unwrap_or_default().to_owned();
-        let menu = ContextMenu::new(iced::Point::new(40.0, 60.0), vec![long_entry]);
+        let menu = ContextMenu::styled(iced::Point::new(40.0, 60.0), vec![long_entry], pills_style);
         assert_eq!(menu.width, MENU_MAX_WIDTH);
         assert!(menu.item_fits(0));
         let MenuEntry::Item {
@@ -2993,14 +2995,17 @@ mod tests {
         );
 
         // Drawn: pill texts are not cut off and end before the icon column.
-        app.context_menu = Some(ContextMenu::new(
+        app.context_menu = Some(ContextMenu::styled(
             iced::Point::new(40.0, 60.0),
             vec![
                 merge.with_icon(Icon::Merge),
                 MenuEntry::item("Copy SHA", Message::DismissNotice),
             ],
+            pills_style,
         ));
         let right = 40.0 + app.context_menu.as_ref().map_or(0.0, |m| m.width);
+        // Menu padding 4, item padding 10, then the icon column (ADR-064).
+        let label_start = 40.0 + 4.0 + 10.0 + MENU_ICON_SLOT + MENU_ICON_GAP;
         let mut sim = simulator(&app);
         for (text, size) in [
             (
@@ -3015,23 +3020,40 @@ mod tests {
             let needed = text_width(text, size);
             assert!(needed <= bounds.width + 0.5, "{text:?} cut off");
             assert!(
-                bounds.x + bounds.width <= right - 4.0 - MENU_ICON_SIZE - MENU_ICON_GAP,
+                bounds.x >= label_start - 0.5,
                 "{text:?} reaches into the icon column"
             );
+            assert!(
+                bounds.x + bounds.width <= right - 4.0,
+                "{text:?} sticks out"
+            );
         }
+        // "Copy SHA" has no icon: its label is aligned with "Merge".
+        let merge = sim
+            .find("Merge")
+            .map(|f| iced_test::selector::Bounded::bounds(&f).x);
+        let copy = sim
+            .find("Copy SHA")
+            .map(|f| iced_test::selector::Bounded::bounds(&f).x);
+        assert_eq!(merge.ok(), copy.ok(), "labels aligned");
     }
 
-    /// Finding #64: a branch menu with pills and icons opened at the
-    /// bottom right corner stays inside the window at zoom 100, 125 and
-    /// 150 %; every item fits the menu and the labels end before the icon
-    /// column.
+    /// Finding #64: a branch menu with names in each style (Plain,
+    /// Colored, Pills) and icons opened at the bottom right corner stays
+    /// inside the window at zoom 100, 125 and 150 %; every item fits the
+    /// menu and the labels start after the icon column on the left, all
+    /// at the same x (ADR-064).
     #[test]
     fn ref_menu_with_pills_stays_inside_the_window_at_every_zoom() {
-        use crate::overlay::{MENU_ICON_GAP, MENU_ICON_SIZE};
+        use crate::overlay::{MenuEntry, MENU_ICON_GAP, MENU_ICON_SLOT};
         let mut app = crate::app::tests::flow_app();
         drop(simulator(&app));
         let _ = app.update(Message::WindowResized(iced::Size::new(SIZE.0, SIZE.1)));
-        for percent in [100_u32, 125, 150] {
+        for (style, percent) in crate::settings::MenuRefStyle::ALL
+            .into_iter()
+            .flat_map(|style| [100_u32, 125, 150].map(|percent| (style, percent)))
+        {
+            let _ = app.update(Message::MenuRefStyleChosen(style));
             let _ = app.update(Message::ZoomTo(percent));
             let window = app.window_size();
             let _ = app.update(Message::BranchContextMenu {
@@ -3040,11 +3062,13 @@ mod tests {
                 position: iced::Point::new(window.width - 5.0, window.height - 5.0),
             });
             let menu = app.context_menu.as_ref().expect("menu");
-            assert!(
+            assert_eq!(menu.ref_style, style);
+            assert_eq!(
                 menu.entries
                     .iter()
                     .any(|e| e.look().is_some_and(|l| !l.parts.is_empty())),
-                "pills"
+                style != crate::settings::MenuRefStyle::Plain,
+                "rich labels"
             );
             assert!(
                 (0..menu.entries.len()).all(|i| menu.item_fits(i)),
@@ -3060,19 +3084,46 @@ mod tests {
                 origin.y + menu.height() <= window.height || origin.y == 0.0,
                 "{percent} %: bottom"
             );
-            let label_end = origin.x + menu.width - 4.0 - MENU_ICON_SIZE - MENU_ICON_GAP;
+            // Labels start after the icon column, all at the same x.
+            let label_start = origin.x + 4.0 + 10.0 + MENU_ICON_SLOT + MENU_ICON_GAP;
+            let label_end = origin.x + menu.width - 4.0;
             let mut sim = iced_test::Simulator::with_size(
                 settings(),
                 (window.width, window.height),
                 app.view(),
             );
-            for text in ["Merge", "Rename", "Copy branch name"] {
+            // Plain labels are one text; rich ones start with their verb.
+            let merge = match style {
+                crate::settings::MenuRefStyle::Plain => menu
+                    .entries
+                    .iter()
+                    .filter_map(MenuEntry::label)
+                    .find(|l| l.starts_with("Merge "))
+                    .unwrap_or("Merge")
+                    .to_owned(),
+                _ => "Merge".to_owned(),
+            };
+            let rename = match style {
+                crate::settings::MenuRefStyle::Plain => menu
+                    .entries
+                    .iter()
+                    .filter_map(MenuEntry::label)
+                    .find(|l| l.starts_with("Rename "))
+                    .unwrap_or("Rename")
+                    .to_owned(),
+                _ => "Rename".to_owned(),
+            };
+            for text in [merge.as_str(), rename.as_str(), "Copy branch name"] {
                 let found = sim.find(text).unwrap_or_else(|e| panic!("{text}: {e}"));
                 let bounds = iced_test::selector::Bounded::bounds(&found);
-                assert!(bounds.x >= origin.x, "{percent} %: {text} left of the menu");
+                assert!(
+                    (bounds.x - label_start).abs() <= 0.5,
+                    "{style:?} {percent} %: {text} starts at {} instead of {label_start}",
+                    bounds.x
+                );
                 assert!(
                     bounds.x + bounds.width <= label_end,
-                    "{percent} %: {text} reaches into the icon column"
+                    "{style:?} {percent} %: {text} sticks out of the menu"
                 );
             }
             drop(sim);
@@ -3080,25 +3131,91 @@ mod tests {
         }
     }
 
-    /// Finding #64: branch and commit menus with pills, icons and the
-    /// danger tone in Dusk and Light.
+    /// Finding #64 (update 26): Colored names are measured in the semibold
+    /// font with the check icon of the checked-out branch, so they are not
+    /// cut off; the sample line of Preferences → Appearance draws the
+    /// names in every style.
+    #[test]
+    fn colored_menu_names_are_not_cut_off() {
+        use crate::overlay::{text_width_in, MENU_LABEL_SIZE, MENU_REF_FONT};
+        let mut app = crate::app::tests::flow_app();
+        drop(simulator(&app));
+        let _ = app.update(Message::BranchContextMenu {
+            name: "feature/ui/toolbar".into(),
+            kind: git_core::RefKind::LocalBranch,
+            position: iced::Point::new(60.0, 60.0),
+        });
+        let menu = app.context_menu.as_ref().expect("menu");
+        assert_eq!(menu.ref_style, crate::settings::MenuRefStyle::Colored);
+        assert!((0..menu.entries.len()).all(|i| menu.item_fits(i)));
+        let right = 60.0 + menu.width;
+        let mut sim = simulator(&app);
+        let found = sim
+            .find("feature/ui/toolbar")
+            .unwrap_or_else(|e| panic!("name: {e}"));
+        let bounds = iced_test::selector::Bounded::bounds(&found);
+        let needed = text_width_in("feature/ui/toolbar", MENU_LABEL_SIZE, MENU_REF_FONT);
+        assert!(
+            needed <= bounds.width + 0.5,
+            "cut off: {needed} > {}",
+            bounds.width
+        );
+        assert!(bounds.x + bounds.width <= right - 4.0);
+        drop(sim);
+
+        app.context_menu = None;
+        let _ = app.update(Message::SettingsOpened);
+        let _ = app.update(Message::SettingsCategory(
+            crate::settings::Category::Appearance,
+        ));
+        for style in crate::settings::MenuRefStyle::ALL {
+            let _ = app.update(Message::MenuRefStyleChosen(style));
+            let mut sim = simulator(&app);
+            sim.find("Names in context menus")
+                .unwrap_or_else(|e| panic!("field: {e}"));
+            let names: &[&str] = match style {
+                crate::settings::MenuRefStyle::Plain => &["Merge feature/x into develop"],
+                _ => &["Merge", "feature/x", "develop"],
+            };
+            sim.find(style.label())
+                .unwrap_or_else(|e| panic!("{style:?}: {e}"));
+            for name in names {
+                sim.find(*name)
+                    .unwrap_or_else(|e| panic!("{style:?} {name}: {e}"));
+            }
+        }
+    }
+
+    /// Finding #64: branch and commit menus with the names in each style,
+    /// icons and the danger tone in Dusk, Light, Monokai and Sepia, and
+    /// the setting with its sample line.
     #[test]
     #[ignore = "renders the UI; run with --ignored"]
     fn ui_check_ref_menus() {
-        for id in ["dusk", "light"] {
-            let mut app = crate::app::tests::flow_app();
-            app.settings.appearance.theme = crate::settings::ThemeChoice::theme(id);
-            let _ = app.update(Message::BranchContextMenu {
-                name: "develop".into(),
-                kind: git_core::RefKind::LocalBranch,
-                position: iced::Point::new(300.0, 120.0),
-            });
-            snapshot(&app, &format!("ref-menu-branch-{id}"));
-            let _ = app.update(Message::CommitContextMenu {
-                id: "c".into(),
-                position: iced::Point::new(300.0, 120.0),
-            });
-            snapshot(&app, &format!("ref-menu-commit-{id}"));
+        for id in ["dusk", "light", "monokai", "sepia"] {
+            for style in crate::settings::MenuRefStyle::ALL {
+                let name = style.label().to_lowercase();
+                let mut app = crate::app::tests::flow_app();
+                app.settings.appearance.theme = crate::settings::ThemeChoice::theme(id);
+                app.settings.appearance.menu_ref_style = style;
+                let _ = app.update(Message::BranchContextMenu {
+                    name: "develop".into(),
+                    kind: git_core::RefKind::LocalBranch,
+                    position: iced::Point::new(300.0, 120.0),
+                });
+                snapshot(&app, &format!("ref-menu-branch-{name}-{id}"));
+                let _ = app.update(Message::CommitContextMenu {
+                    id: "c".into(),
+                    position: iced::Point::new(300.0, 120.0),
+                });
+                snapshot(&app, &format!("ref-menu-commit-{name}-{id}"));
+                app.context_menu = None;
+                let _ = app.update(Message::SettingsOpened);
+                let _ = app.update(Message::SettingsCategory(
+                    crate::settings::Category::Appearance,
+                ));
+                snapshot(&app, &format!("menu-names-setting-{name}-{id}"));
+            }
         }
     }
 

@@ -1756,6 +1756,12 @@ fn appearance(app: &App) -> Element<'_, Message> {
                 .into(),
             "Off: icons only, the names are in the tooltips.",
         ),
+        field(
+            "Names in context menus",
+            menu_ref_style(appearance.menu_ref_style),
+            "Branch, remote branch and tag names inside context menu entries. The graph keeps its \
+             pills.",
+        ),
         graph_column_toggle(
             "Show commit author in graph",
             appearance.graph_author,
@@ -1773,6 +1779,20 @@ fn appearance(app: &App) -> Element<'_, Message> {
         ),
     ]
     .spacing(18)
+    .into()
+}
+
+/// "Names in context menus" (finding #64, update 26): Plain, Colored or
+/// Pills, and a sample menu line in the chosen style.
+fn menu_ref_style<'a>(current: crate::settings::MenuRefStyle) -> Element<'a, Message> {
+    use crate::settings::MenuRefStyle;
+    let options: Vec<(MenuRefStyle, &str)> =
+        MenuRefStyle::ALL.iter().map(|s| (*s, s.label())).collect();
+    column![
+        segmented(&options, current, Message::MenuRefStyleChosen),
+        crate::ui::overlays::menu_sample(current),
+    ]
+    .spacing(8)
     .into()
 }
 

@@ -367,16 +367,19 @@ Finding #61. The GitKraken item is in section 8 (not blocking).
 
 ## 7za. Context menu look (finding #64) (Windows required, Linux checked in CI)
 
-- [ ] Right click a local branch pill: its name inside "Merge … into …", "Rebase … onto …", "Delete …" is a pill with the same frame color as in the graph.
-- [ ] The same for a remote branch, a tag (yellow), the commit menu, the sidebar menus and the drop menu after dragging a branch onto another.
-- [ ] The checked-out branch pill has the check icon; its frame is in its lane color.
-- [ ] Merge, Rebase, Checkout, Fast-forward, Cherry-pick, Revert, Reset, Delete and Stash pop/drop have an icon on the right; no other entry has one; labels and shortcuts stay aligned.
-- [ ] Reset, Delete, Drop stash and Discard are drawn in the danger color, also when disabled (dimmed, tooltip names the reason).
-- [ ] A branch that is hidden or beyond the loaded commits has a pill in the fallback color, no crash.
-- [ ] A long branch name does not wrap; the label ends in "…" with the full text as tooltip.
-- [ ] Keyboard (Shift+F10, arrows, Enter, Esc) works as before.
-- [ ] Check Dusk, Studio Dark, Light and Sepia: pill text is readable on every pill.
-- [ ] Preferences → Appearance → Manage themes…: the preview pills use the lane colors of the edited theme.
+- [ ] Preferences → Appearance → "Names in context menus": the default is Colored; the sample line changes with Plain, Colored and Pills; the choice survives a restart.
+- [ ] Colored: right click a local branch pill: its name inside "Merge … into …", "Rebase … onto …", "Delete …" is bold in the lane color of the graph, without a frame. Pills: same names as pills with a frame. Plain: ordinary text.
+- [ ] The same in the remote branch, tag (yellow), commit, sidebar and drop menus (drag a branch onto another).
+- [ ] The checked-out branch has the check icon in every style.
+- [ ] Merge, Rebase, Checkout, Fast-forward, Cherry-pick, Revert, Reset, Delete and Stash pop/drop have an icon in a column on the left; labels stay aligned; shortcuts stand alone on the right.
+- [ ] Reset, Delete, Drop stash and Discard are drawn in the danger color in every style, also when disabled (dimmed, tooltip names the reason).
+- [ ] File menus (unstaged, staged, commit files, stash files, file history): Stage/Unstage, Discard (red), Open in external editor, Open in external diff tool, File blame, File history and Open file location have the icons of the toolbar, hover buttons and diff header; Copy file path and Ignore have none.
+- [ ] Right click a file in Unstaged and press S: the file is staged and the menu closes; U in a Staged menu unstages; a key that no entry shows does nothing; Esc, arrows and Enter work as before.
+- [ ] A disabled entry with a shown shortcut: the key shows the reason instead of doing nothing.
+- [ ] A hidden branch or one beyond the loaded commits: fallback color, no crash.
+- [ ] A long branch name does not wrap: "…" with the full text as tooltip, in all three styles.
+- [ ] Dusk, Studio Dark, Light and Sepia: Colored names and pill texts are readable.
+- [ ] Manage themes…: the preview pills use the lane colors of the edited theme.
 - [ ] Zoom 125 % and 150 %: menus stay inside the window.
 
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)

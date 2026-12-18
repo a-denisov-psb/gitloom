@@ -4,7 +4,7 @@
 //! (scroll and highlight). Pure.
 
 use crate::app::Message;
-use crate::settings::{Category, DiffMode, Settings, ThemeChoice};
+use crate::settings::{Category, DiffMode, MenuRefStyle, Settings, ThemeChoice};
 
 /// A boolean setting of `settings.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +69,8 @@ impl Toggle {
 pub enum Choice {
     Theme,
     DiffView,
+    /// "Names in context menus" (finding #64).
+    MenuRefStyle,
     StashTemplate,
     ExternalEditor,
     /// The repository's own editor (with a repository tab).
@@ -77,9 +79,10 @@ pub enum Choice {
 
 impl Choice {
     #[cfg(test)]
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Theme,
         Self::DiffView,
+        Self::MenuRefStyle,
         Self::StashTemplate,
         Self::ExternalEditor,
         Self::RepoEditor,
@@ -89,6 +92,7 @@ impl Choice {
         match self {
             Self::Theme => "Set: Theme ›",
             Self::DiffView => "Set: Diff view ›",
+            Self::MenuRefStyle => "Set: Names in context menus ›",
             Self::StashTemplate => "Set: Stash message template ›",
             Self::ExternalEditor => "Set: External editor ›",
             Self::RepoEditor => "Repository: External editor ›",
@@ -99,6 +103,7 @@ impl Choice {
         match self {
             Self::Theme => "Theme: type a name",
             Self::DiffView => "Diff view: type a mode",
+            Self::MenuRefStyle => "Names in context menus: type a style",
             Self::StashTemplate => "Stash message template: type a template",
             Self::ExternalEditor | Self::RepoEditor => "External editor: type a name",
         }
@@ -128,6 +133,10 @@ impl Choice {
                 .chain(std::iter::once("System".to_owned()))
                 .collect(),
             Self::DiffView => DiffMode::ALL.iter().map(|m| m.label().to_owned()).collect(),
+            Self::MenuRefStyle => MenuRefStyle::ALL
+                .iter()
+                .map(|s| s.label().to_owned())
+                .collect(),
             Self::StashTemplate => crate::stash_template::PRESETS
                 .iter()
                 .map(|p| (*p).to_owned())
@@ -159,6 +168,11 @@ impl Choice {
                 .iter()
                 .find(|m| m.label() == value)
                 .map(|m| vec![Message::DiffModeChanged(*m)])
+                .unwrap_or_default(),
+            Self::MenuRefStyle => MenuRefStyle::ALL
+                .iter()
+                .find(|s| s.label() == value)
+                .map(|s| vec![Message::MenuRefStyleChosen(*s)])
                 .unwrap_or_default(),
             // Choosing a template switches the template on.
             Self::StashTemplate => vec![
@@ -286,6 +300,13 @@ pub const SETTINGS: &[Setting] = &[
         "Show toolbar labels",
         T(Toggle::ToolbarLabels),
         &["toolbar", "icons"],
+    ),
+    setting(
+        "Names in context menus",
+        C::Appearance,
+        "Names in context menus",
+        Ch(Choice::MenuRefStyle),
+        &["context menu", "pills", "branch names", "colors"],
     ),
     setting(
         "Show commit author in graph",
@@ -581,6 +602,34 @@ mod tests {
         assert_eq!(
             scroll_position(Category::General, "Support long paths"),
             1.0
+        );
+    }
+
+    /// Finding #64 (update 26): "Set: Names in context menus ›" offers the
+    /// three styles and sets each of them; the settings search finds it.
+    #[test]
+    fn menu_ref_style_choice_sets_every_style() {
+        let settings = Settings::default();
+        let options = Choice::MenuRefStyle.options(&settings, "");
+        assert_eq!(options, ["Plain", "Colored", "Pills"]);
+        for style in MenuRefStyle::ALL {
+            assert!(matches!(
+                Choice::MenuRefStyle.messages(&settings, style.label()).as_slice(),
+                [Message::MenuRefStyleChosen(s)] if *s == style
+            ));
+        }
+        let setting = SETTINGS
+            .iter()
+            .find(|s| s.kind == Kind::Choice(Choice::MenuRefStyle))
+            .copied();
+        let setting = setting.map(|s| (s.category, s.field, s.keywords));
+        assert_eq!(
+            setting,
+            Some((
+                Some(Category::Appearance),
+                Some("Names in context menus"),
+                &["context menu", "pills", "branch names", "colors"][..]
+            ))
         );
     }
 

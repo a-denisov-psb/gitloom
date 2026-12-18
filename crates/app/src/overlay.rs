@@ -3,6 +3,7 @@
 use iced::{Point, Size};
 
 use crate::app::Message;
+use crate::settings::MenuRefStyle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -467,9 +468,50 @@ pub enum Tone {
 pub struct ItemLook {
     /// Label with ref pills; empty: the plain label.
     pub parts: Vec<LabelPart>,
-    /// Icon on the right of the item.
+    /// Icon in the column on the left of the item (ADR-064).
     pub icon: Option<crate::icons::Icon>,
     pub tone: Tone,
+}
+
+/// What a menu item shows in its shortcut column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuShortcut {
+    /// The shortcut of a registered action, shown with its text for this
+    /// platform; while the menu is open, its key runs the item (finding
+    /// #64, update 26).
+    Action {
+        id: crate::actions::ActionId,
+        text: String,
+    },
+    /// A note such as "current"; no key.
+    Note(String),
+}
+
+impl MenuShortcut {
+    /// The shortcut of action `id` (`None` if it has none here).
+    pub fn action(id: crate::actions::ActionId) -> Option<Self> {
+        id.shortcut_text().map(|text| Self::Action { id, text })
+    }
+
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note(text.into())
+    }
+
+    /// The text in the shortcut column.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Action { text, .. } | Self::Note(text) => text,
+        }
+    }
+
+    /// The chord this item shows, as the registry defines it (the first
+    /// one for the platform); notes have none.
+    pub fn chord(&self, mac: bool) -> Option<crate::actions::Chord> {
+        match self {
+            Self::Action { id, .. } => crate::actions::shown_chord(*id, mac),
+            Self::Note(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -478,8 +520,9 @@ pub enum MenuEntry {
         /// Plain text of the label (also of a rich label, see
         /// [`ItemLook::parts`]).
         label: String,
-        /// Shortcut hint shown on the right, e.g. "S".
-        shortcut: Option<String>,
+        /// Shortcut shown on the right, e.g. "S" (or a note such as
+        /// "current").
+        shortcut: Option<MenuShortcut>,
         enabled: bool,
         message: Box<Message>,
         /// Tooltip, e.g. "Not available yet" on disabled future actions.
@@ -525,6 +568,7 @@ impl MenuEntry {
     }
 
     /// Look of an item (`None` for checks and separators).
+    #[cfg(test)]
     pub fn look(&self) -> Option<&ItemLook> {
         match self {
             Self::Item { look, .. } => Some(look),
@@ -549,7 +593,7 @@ impl MenuEntry {
         self
     }
 
-    /// The item with `icon` on the right.
+    /// The item with `icon` in the column on the left.
     #[must_use]
     pub fn with_icon(mut self, icon: crate::icons::Icon) -> Self {
         if let Some(look) = self.look_mut() {
@@ -591,6 +635,9 @@ pub struct ContextMenu {
     pub highlighted: Option<usize>,
     /// Width that fits the longest item (measured, see [`menu_width`]).
     pub width: f32,
+    /// How ref names in the labels are drawn: the setting when the menu
+    /// opened (finding #64, ADR-064).
+    pub ref_style: MenuRefStyle,
 }
 
 /// Narrowest menu (short menus keep a calm, even look).
@@ -605,8 +652,6 @@ pub const MENU_SHORTCUT_SIZE: f32 = 11.0;
 /// Horizontal space of an item besides its texts: button padding (2 × 10),
 /// menu padding (2 × 4), a little slack for rounding.
 const MENU_ITEM_CHROME: f32 = 20.0 + 8.0 + 4.0;
-/// Room of the check mark column of a [`MenuEntry::Check`] (icon and gap).
-pub const MENU_CHECK_WIDTH: f32 = 20.0;
 /// Gap between a label and its shortcut.
 const MENU_SHORTCUT_GAP: f32 = 16.0;
 
@@ -649,21 +694,59 @@ pub const MENU_PILL_REMOTE_SIZE: f32 = 12.0;
 pub const MENU_PILL_SPACING: f32 = 3.0;
 /// Gap between the parts of a rich label (text parts are drawn trimmed).
 pub const MENU_PART_GAP: f32 = 4.0;
-/// Icon on the right of an item and the gap before it.
+/// Icon column on the left of an item (ADR-064): the icon (or the check
+/// mark of a [`MenuEntry::Check`]), the slot it is centered in, and the
+/// gap before the label.
 pub const MENU_ICON_SIZE: f32 = 14.0;
-pub const MENU_ICON_GAP: f32 = 12.0;
+pub const MENU_ICON_SLOT: f32 = 16.0;
+pub const MENU_ICON_GAP: f32 = 8.0;
+
+/// Lane color ids of `feature/x` and `develop` in the sample line of
+/// Preferences → Appearance → "Names in context menus".
+pub const SAMPLE_LANES: (u32, u32) = (2, 0);
+
+/// Font of a ref name in the Colored style (finding #64): the label font,
+/// semibold.
+pub const MENU_REF_FONT: iced::Font = iced::Font {
+    weight: iced::font::Weight::Semibold,
+    ..DRAWN_FONT
+};
+
+/// The ref is the checked-out branch: its pill or name has a check icon.
+pub fn shows_check(part: &RefPart) -> bool {
+    part.look.head && part.kind == PillKind::Local
+}
 
 /// Width of a pill for `part`: text, padding, the 1 px frame, and the
 /// check and cloud icons.
 pub fn pill_width(part: &RefPart) -> f32 {
     let mut width = text_width(&part.name, MENU_PILL_TEXT_SIZE) + 2.0 * MENU_PILL_PADDING + 2.0;
-    if part.look.head && part.kind == PillKind::Local {
+    if shows_check(part) {
         width += MENU_PILL_ICON_SIZE + MENU_PILL_SPACING;
     }
     if part.look.remote {
         width += MENU_PILL_REMOTE_SIZE + MENU_PILL_SPACING;
     }
     width
+}
+
+/// Width of a ref name in the Colored style: the semibold name and the
+/// check icon of the checked-out branch (no frame, no cloud).
+pub fn colored_width(part: &RefPart) -> f32 {
+    let mut width = text_width_in(&part.name, MENU_LABEL_SIZE, MENU_REF_FONT);
+    if shows_check(part) {
+        width += MENU_PILL_ICON_SIZE + MENU_PILL_SPACING;
+    }
+    width
+}
+
+/// Width of a ref name drawn in `style`.
+fn ref_width(part: &RefPart, style: MenuRefStyle) -> f32 {
+    match style {
+        MenuRefStyle::Plain => text_width(&part.name, MENU_LABEL_SIZE),
+        MenuRefStyle::Colored => colored_width(part),
+        MenuRefStyle::Pills => pill_width(part),
+    }
 }
 
 /// The parts of a rich label as the view draws them: text parts trimmed
@@ -694,53 +777,62 @@ pub fn drawn_parts(parts: &[LabelPart]) -> Vec<(bool, LabelPart)> {
     drawn
 }
 
-/// Width of a rich label as the view draws it.
-fn parts_width(parts: &[LabelPart]) -> f32 {
+/// Width of a rich label as the view draws it in `style`.
+fn parts_width(parts: &[LabelPart], style: MenuRefStyle) -> f32 {
     drawn_parts(parts)
         .iter()
         .map(|(gap, part)| {
             let gap = if *gap { MENU_PART_GAP } else { 0.0 };
             gap + match part {
                 LabelPart::Text(text) => text_width(text, MENU_LABEL_SIZE),
-                LabelPart::Ref(part) => pill_width(part),
+                LabelPart::Ref(part) => ref_width(part, style),
             }
         })
         .sum()
 }
 
 /// Width of an item's label: plain or rich.
-fn label_width(label: &str, look: &ItemLook) -> f32 {
+fn label_width(label: &str, look: &ItemLook, style: MenuRefStyle) -> f32 {
     if look.parts.is_empty() {
         text_width(label, MENU_LABEL_SIZE)
     } else {
-        parts_width(&look.parts)
+        parts_width(&look.parts, style)
     }
 }
 
-/// Room of the icon column: reserved in every item of a menu in which
-/// one item has an icon, so labels, shortcuts and icons line up.
+/// Room of the icon column on the left: reserved in every item of a menu
+/// in which one item has an icon or a check mark, so the labels stay
+/// aligned (ADR-064).
 pub fn icon_column(entries: &[MenuEntry]) -> f32 {
-    let any = entries
-        .iter()
-        .any(|entry| entry.look().is_some_and(|look| look.icon.is_some()));
+    let any = entries.iter().any(|entry| match entry {
+        MenuEntry::Item { look, .. } => look.icon.is_some(),
+        MenuEntry::Check { .. } => true,
+        MenuEntry::Separator => false,
+    });
     if any {
-        MENU_ICON_SIZE + MENU_ICON_GAP
+        MENU_ICON_SLOT + MENU_ICON_GAP
     } else {
         0.0
     }
 }
 
 /// Room an item needs: label, shortcut with its gap, and the icon column.
-fn item_width(label: &str, look: &ItemLook, shortcut: Option<&str>, icons: f32) -> f32 {
+fn item_width(
+    label: &str,
+    look: &ItemLook,
+    shortcut: Option<&str>,
+    icons: f32,
+    style: MenuRefStyle,
+) -> f32 {
     let shortcut = shortcut.map_or(0.0, |s| {
         text_width(s, MENU_SHORTCUT_SIZE) + MENU_SHORTCUT_GAP
     });
-    label_width(label, look) + shortcut + icons + MENU_ITEM_CHROME
+    label_width(label, look, style) + shortcut + icons + MENU_ITEM_CHROME
 }
 
-/// Width of a menu with `entries`: the widest item, between
-/// [`MENU_MIN_WIDTH`] and [`MENU_MAX_WIDTH`].
-pub fn menu_width(entries: &[MenuEntry]) -> f32 {
+/// Width of a menu with `entries` with ref names in `style`: the widest
+/// item, between [`MENU_MIN_WIDTH`] and [`MENU_MAX_WIDTH`].
+pub fn menu_width(entries: &[MenuEntry], style: MenuRefStyle) -> f32 {
     let icons = icon_column(entries);
     entries
         .iter()
@@ -750,9 +842,15 @@ pub fn menu_width(entries: &[MenuEntry]) -> f32 {
                 shortcut,
                 look,
                 ..
-            } => Some(item_width(label, look, shortcut.as_deref(), icons)),
+            } => Some(item_width(
+                label,
+                look,
+                shortcut.as_ref().map(MenuShortcut::text),
+                icons,
+                style,
+            )),
             MenuEntry::Check { label, .. } => {
-                Some(item_width(label, &ItemLook::default(), None, icons) + MENU_CHECK_WIDTH)
+                Some(item_width(label, &ItemLook::default(), None, icons, style))
             }
             MenuEntry::Separator => None,
         })
@@ -786,11 +884,12 @@ fn shorten(text: &str, fits: impl Fn(&str) -> bool) -> String {
 /// Shortens `label` with "…" until its item fits `width`.
 fn fit_label(label: &str, shortcut: Option<&str>, icons: f32, width: f32) -> String {
     let plain = ItemLook::default();
-    if item_width(label, &plain, shortcut, icons) <= width {
+    let style = MenuRefStyle::Plain;
+    if item_width(label, &plain, shortcut, icons, style) <= width {
         return label.to_owned();
     }
     shorten(label, |candidate| {
-        item_width(candidate, &plain, shortcut, icons) <= width
+        item_width(candidate, &plain, shortcut, icons, style) <= width
     })
 }
 
@@ -829,13 +928,14 @@ fn fit_parts(
     shortcut: Option<&str>,
     icons: f32,
     width: f32,
+    style: MenuRefStyle,
 ) -> Vec<LabelPart> {
     let fits = |parts: &[LabelPart]| {
         let look = ItemLook {
             parts: parts.to_vec(),
             ..ItemLook::default()
         };
-        item_width("", &look, shortcut, icons) <= width
+        item_width("", &look, shortcut, icons, style) <= width
     };
     if fits(parts) {
         return parts.to_vec();
@@ -877,11 +977,25 @@ fn fit_parts(
 }
 
 impl ContextMenu {
-    /// Menu at `position`, as wide as its longest item; items longer than
-    /// [`MENU_MAX_WIDTH`] are shortened with "…" and show their full text
-    /// as tooltip.
-    pub fn new(position: Point, mut entries: Vec<MenuEntry>) -> Self {
-        let width = menu_width(&entries);
+    /// Menu at `position` with ref names in the default style (Colored).
+    #[cfg(test)]
+    pub fn new(position: Point, entries: Vec<MenuEntry>) -> Self {
+        Self::styled(position, entries, MenuRefStyle::default())
+    }
+
+    /// Menu at `position` with ref names in `style`, as wide as its
+    /// longest item; items longer than [`MENU_MAX_WIDTH`] are shortened
+    /// with "…" and show their full text as tooltip. Plain drops the
+    /// rich labels: the plain label is what was shown before finding #64.
+    pub fn styled(position: Point, mut entries: Vec<MenuEntry>, style: MenuRefStyle) -> Self {
+        if style == MenuRefStyle::Plain {
+            for entry in &mut entries {
+                if let Some(look) = entry.look_mut() {
+                    look.parts.clear();
+                }
+            }
+        }
+        let width = menu_width(&entries, style);
         let icons = icon_column(&entries);
         for entry in &mut entries {
             if let MenuEntry::Item {
@@ -893,9 +1007,11 @@ impl ContextMenu {
             } = entry
             {
                 let (fitted, parts) = if look.parts.is_empty() {
-                    (fit_label(label, shortcut.as_deref(), icons, width), None)
+                    let shortcut = shortcut.as_ref().map(MenuShortcut::text);
+                    (fit_label(label, shortcut, icons, width), None)
                 } else {
-                    let parts = fit_parts(&look.parts, shortcut.as_deref(), icons, width);
+                    let shortcut = shortcut.as_ref().map(MenuShortcut::text);
+                    let parts = fit_parts(&look.parts, shortcut, icons, width, style);
                     if parts == look.parts {
                         (label.clone(), None)
                     } else {
@@ -919,6 +1035,7 @@ impl ContextMenu {
             entries,
             highlighted: None,
             width,
+            ref_style: style,
         }
     }
 
@@ -933,7 +1050,10 @@ impl ContextMenu {
                 shortcut,
                 look,
                 ..
-            }) => item_width(label, look, shortcut.as_deref(), icons) <= self.width,
+            }) => {
+                let shortcut = shortcut.as_ref().map(MenuShortcut::text);
+                item_width(label, look, shortcut, icons, self.ref_style) <= self.width
+            }
             _ => true,
         }
     }
@@ -969,6 +1089,27 @@ impl ContextMenu {
                 (index + count - 1) % count
             };
         }
+    }
+
+    /// The item whose shown shortcut is the key `key` with `modifiers`
+    /// (finding #64, update 26): letters in any case, modifiers exact.
+    /// Disabled items are found too, so the app can say why they do not
+    /// run.
+    pub fn shortcut_entry(
+        &self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+        mac: bool,
+    ) -> Option<usize> {
+        self.entries.iter().position(|entry| match entry {
+            MenuEntry::Item {
+                shortcut: Some(shortcut),
+                ..
+            } => shortcut
+                .chord(mac)
+                .is_some_and(|chord| chord.matches(key, modifiers, mac)),
+            _ => false,
+        })
     }
 
     /// Message of entry `index` if it is an enabled item.
@@ -1028,7 +1169,7 @@ mod tests {
                 MenuEntry::Separator,
                 MenuEntry::Item {
                     label: "Disabled".into(),
-                    shortcut: Some("D".into()),
+                    shortcut: MenuShortcut::action(crate::actions::ActionId::StageSelected),
                     enabled: false,
                     message: Box::new(Message::Refresh),
                     hint: None,
@@ -1174,7 +1315,62 @@ mod tests {
         with.push(
             MenuEntry::item("Revert", Message::Refresh).with_icon(crate::icons::Icon::Revert),
         );
-        assert_eq!(icon_column(&with), MENU_ICON_SIZE + MENU_ICON_GAP);
+        assert_eq!(icon_column(&with), MENU_ICON_SLOT + MENU_ICON_GAP);
+        // Check marks use the same column.
+        let checks = vec![MenuEntry::check("Author", true, Message::Refresh)];
+        assert_eq!(icon_column(&checks), MENU_ICON_SLOT + MENU_ICON_GAP);
+    }
+
+    /// Finding #64 (update 26): the shown shortcut finds its item, letters
+    /// in any case, modifiers exact; notes and unknown keys find nothing.
+    #[test]
+    fn shown_shortcuts_find_their_item() {
+        use crate::actions::ActionId;
+        use iced::keyboard::{key::Named, Key, Modifiers};
+        let item = |label: &str, shortcut| MenuEntry::Item {
+            label: label.into(),
+            shortcut,
+            enabled: true,
+            message: Box::new(Message::Refresh),
+            hint: None,
+            look: ItemLook::default(),
+        };
+        let menu = ContextMenu::new(
+            Point::ORIGIN,
+            vec![
+                item("Current", Some(MenuShortcut::note("current"))),
+                item("Stage", MenuShortcut::action(ActionId::StageSelected)),
+                MenuEntry::Separator,
+                item("Fetch all", MenuShortcut::action(ActionId::FetchAll)),
+            ],
+        );
+        let ch = |c: &str| Key::Character(c.into());
+        for mac in [false, true] {
+            let command = if mac {
+                Modifiers::LOGO
+            } else {
+                Modifiers::CTRL
+            };
+            assert_eq!(
+                menu.shortcut_entry(&ch("s"), Modifiers::empty(), mac),
+                Some(1)
+            );
+            assert_eq!(
+                menu.shortcut_entry(&ch("S"), Modifiers::empty(), mac),
+                Some(1)
+            );
+            assert_eq!(menu.shortcut_entry(&ch("s"), Modifiers::SHIFT, mac), None);
+            assert_eq!(menu.shortcut_entry(&ch("s"), command, mac), None);
+            assert_eq!(menu.shortcut_entry(&ch("l"), command, mac), Some(3));
+            assert_eq!(menu.shortcut_entry(&ch("l"), Modifiers::empty(), mac), None);
+            assert_eq!(menu.shortcut_entry(&ch("c"), Modifiers::empty(), mac), None);
+            let enter = Key::Named(Named::Enter);
+            assert_eq!(menu.shortcut_entry(&enter, Modifiers::empty(), mac), None);
+        }
+        assert_eq!(
+            MenuShortcut::action(ActionId::StageSelected).map(|s| s.text().to_owned()),
+            Some("S".to_owned())
+        );
     }
 
     #[test]

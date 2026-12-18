@@ -647,6 +647,14 @@ pub enum Message {
     InitHere(TabId),
     Refresh,
     Shortcut(Shortcut),
+    /// A key press that is the shortcut `shortcut`: while a context menu
+    /// is open, the entry that shows this key runs instead (finding #64,
+    /// update 26); otherwise it is `Shortcut(shortcut)`.
+    KeyPressed {
+        shortcut: Shortcut,
+        key: keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    },
     /// Click on a toolbar picker: runs its palette action (M6-17).
     PickerClicked(Shortcut),
     SettingsLoaded(Box<settings::Loaded>),
@@ -1005,6 +1013,8 @@ pub enum Message {
     PruneToggled(bool),
     DeleteOrigToggled(bool),
     ToolbarLabelsToggled(bool),
+    /// Preferences → Appearance → "Names in context menus" (finding #64).
+    MenuRefStyleChosen(settings::MenuRefStyle),
     LongPathsToggled(bool),
     LongPathsLoaded(Result<Option<bool>, String>),
     /// Preferences → General "Default branch name" (M10-03).
@@ -3439,6 +3449,34 @@ impl App {
         }
     }
 
+    /// The key `key` with `modifiers` while a context menu is open (finding
+    /// #64, update 26): runs the entry that shows it as its shortcut on the
+    /// menu's own target and closes the menu, like Enter on it; a disabled
+    /// entry keeps the menu open and says why (ADR-044). `None`: no menu,
+    /// or no entry shows this key.
+    fn menu_shortcut(
+        &mut self,
+        key: &keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        let menu = self.context_menu.as_ref()?;
+        let index = menu.shortcut_entry(key, modifiers, crate::actions::MAC)?;
+        match menu.entries.get(index)? {
+            MenuEntry::Item { enabled: true, .. } => {
+                Some(self.update(Message::MenuSelected(index)))
+            }
+            MenuEntry::Item { label, hint, .. } => {
+                let reason = hint
+                    .clone()
+                    .filter(|h| !h.trim().is_empty())
+                    .unwrap_or_else(|| format!("{label} is not available right now"));
+                self.refuse(NOT_POSSIBLE, reason);
+                Some(Task::none())
+            }
+            _ => None,
+        }
+    }
+
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
         // The palette's query field has focus: arrows, Enter and Esc
         // drive the list.
@@ -5776,6 +5814,7 @@ impl App {
                     .unwrap_or_else(|| id.clone()),
             },
             Choice::DiffView => self.settings.diff.view_mode.label().to_owned(),
+            Choice::MenuRefStyle => self.settings.appearance.menu_ref_style.label().to_owned(),
             Choice::StashTemplate => self.settings.templates.stash_template.clone(),
             Choice::ExternalEditor => self
                 .settings
@@ -6833,8 +6872,9 @@ impl App {
     /// A context menu whose disabled entries all say why (M19-03, ADR-044
     /// amendment): an entry without a reason gets the reason why Git
     /// cannot write, if that is what blocks it.
-    /// Ref names in the labels are pills in the lane color of their
-    /// commit, like in the graph (finding #64).
+    /// Ref names in the labels take the lane color of their commit, like
+    /// in the graph, drawn in the style of "Names in context menus"
+    /// (finding #64, ADR-064).
     fn menu(&self, position: iced::Point, mut entries: Vec<MenuEntry>) -> ContextMenu {
         if let Some(view) = self.active_tab().and_then(Tab::view) {
             crate::overlay::resolve_pills(&mut entries, |name, kind| {
@@ -6855,7 +6895,7 @@ impl App {
                 &format!("Not possible while a {operation} is in progress"),
             );
         }
-        ContextMenu::new(position, entries)
+        ContextMenu::styled(position, entries, self.settings.appearance.menu_ref_style)
     }
 
     /// Shows a refusal (M19-03): a warning toast with a plain title and
@@ -7677,7 +7717,7 @@ impl App {
                             );
                             MenuEntry::Item {
                                 label: option.label,
-                                shortcut: option.current.then(|| "current".to_owned()),
+                                shortcut: option.current.then(|| crate::overlay::MenuShortcut::note("current")),
                                 enabled: (writable || !writes) && !option.current,
                                 message: Box::new(Message::IdentityChosen(option.choice)),
                                 hint: None,
@@ -7898,6 +7938,11 @@ impl App {
             }
             Message::ToolbarLabelsToggled(on) => {
                 self.settings.appearance.toolbar_labels = on;
+                return self.save_settings();
+            }
+            // Menus opened from now on use it; a setting is no undo entry.
+            Message::MenuRefStyleChosen(style) => {
+                self.settings.appearance.menu_ref_style = style;
                 return self.save_settings();
             }
             Message::LongPathsToggled(on) => {
@@ -9546,7 +9591,7 @@ impl App {
                     MenuEntry::Item {
                         hint: None,
                         label: "Fetch all".into(),
-                        shortcut: Shortcut::FetchAll.shortcut_text(),
+                        shortcut: crate::overlay::MenuShortcut::action(Shortcut::FetchAll),
                         enabled: writable,
                         message: Box::new(Message::FetchAll),
                         look: Default::default(),
@@ -10820,7 +10865,7 @@ impl App {
                 };
                 let mut entries = vec![MenuEntry::Item {
                     label: "Keep original author".into(),
-                    shortcut: edit.author.is_none().then(|| "current".to_owned()),
+                    shortcut: edit.author.is_none().then(|| crate::overlay::MenuShortcut::note("current")),
                     enabled: true,
                     hint: None,
                     message: Box::new(Message::EditAuthorChosen(None)),
@@ -10831,7 +10876,7 @@ impl App {
                     entries.push(MenuEntry::Item {
                         label: identity.label(),
                         shortcut: (edit.author.as_ref() == Some(&identity))
-                            .then(|| "current".to_owned()),
+                            .then(|| crate::overlay::MenuShortcut::note("current")),
                         enabled: true,
                         hint: None,
                         message: Box::new(Message::EditAuthorChosen(Some(identity))),
@@ -11947,6 +11992,18 @@ impl App {
                     // A click on a disabled entry says why (M19-03).
                     Some(reason) => self.refuse_action(&palette::Target::Action(id), reason),
                 };
+            }
+            Message::KeyPressed {
+                shortcut,
+                key,
+                modifiers,
+            } => {
+                // An open menu: its entry with this shortcut, never the
+                // global action as well.
+                if let Some(task) = self.menu_shortcut(&key, modifiers) {
+                    return task;
+                }
+                return self.update(Message::Shortcut(shortcut));
             }
             Message::Shortcut(shortcut) if shortcut.works_in_text_input() => {
                 return self.shortcut(shortcut)
@@ -14098,7 +14155,13 @@ fn global_event(event: Event, status: event::Status, window: window::Id) -> Opti
             modifiers,
             ..
         }) if status == event::Status::Ignored => {
-            shortcuts::shortcut_with_modified(&key, &modified_key, modifiers).map(Message::Shortcut)
+            shortcuts::shortcut_with_modified(&key, &modified_key, modifiers).map(|shortcut| {
+                Message::KeyPressed {
+                    shortcut,
+                    key,
+                    modifiers,
+                }
+            })
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(keyboard::key::Named::Backspace),
@@ -14174,6 +14237,7 @@ pub fn editor_entry(editor_command: &str, path: &str, deleted: bool) -> MenuEntr
         hint: reason,
         look: Default::default(),
     }
+    .with_icon(crate::icons::Icon::Editor)
 }
 
 /// "Open in external editor" for a file of a commit (M19-02, ADR-061):
@@ -14206,6 +14270,7 @@ pub fn commit_editor_entry(
         hint: reason.map(str::to_owned),
         look: Default::default(),
     }
+    .with_icon(crate::icons::Icon::Editor)
 }
 
 /// Title of a warning for an action that cannot run now (M19-03).
@@ -24073,7 +24138,7 @@ pub(crate) mod tests {
         let menu = app.context_menu.take().unwrap();
         assert!(matches!(&menu.entries[0],
             MenuEntry::Item { label, shortcut: Some(s), .. }
-                if label == "Keep original author" && s == "current"));
+                if label == "Keep original author" && s.text() == "current"));
         assert!(menu.entries.iter().any(|e| matches!(e,
             MenuEntry::Item { label, .. } if label == "Other…")));
         let bo = git_core::Identity {
@@ -25376,6 +25441,56 @@ pub(crate) mod tests {
     /// Finding #64: the ref pills of a menu get the lane color of the row
     /// of their commit, the color the graph pill of that row has; a ref
     /// whose commit has no row gets the fallback (no lane), no crash.
+    /// Finding #64 (update 26): "Names in context menus" applies to every
+    /// menu opened after the choice; Plain keeps the plain labels of
+    /// before finding #64 and draws no rich parts; the setting is saved
+    /// and is no undo entry.
+    #[test]
+    fn menu_ref_style_applies_to_the_next_menu() {
+        use crate::settings::MenuRefStyle;
+        let mut app = checkout_app();
+        assert_eq!(
+            app.settings.appearance.menu_ref_style,
+            MenuRefStyle::Colored
+        );
+        let open = |app: &mut App| {
+            let _ = app.update(Message::BranchContextMenu {
+                name: "topic".into(),
+                kind: git_core::RefKind::LocalBranch,
+                position: iced::Point::ORIGIN,
+            });
+            app.context_menu.take().expect("menu")
+        };
+        let colored = open(&mut app);
+        assert_eq!(colored.ref_style, MenuRefStyle::Colored);
+        let labels = |menu: &ContextMenu| -> Vec<Option<String>> {
+            menu.entries
+                .iter()
+                .map(|e| e.label().map(str::to_owned))
+                .collect()
+        };
+        let rich = |menu: &ContextMenu| {
+            menu.entries
+                .iter()
+                .any(|e| e.look().is_some_and(|l| !l.parts.is_empty()))
+        };
+        assert!(rich(&colored));
+        let undo = app.tabs[0].view().map(|v| v.undo.len());
+        for style in [MenuRefStyle::Plain, MenuRefStyle::Pills] {
+            let _ = app.update(Message::MenuRefStyleChosen(style));
+            assert_eq!(app.settings.appearance.menu_ref_style, style);
+            let menu = open(&mut app);
+            assert_eq!(menu.ref_style, style);
+            assert_eq!(
+                labels(&menu),
+                labels(&colored),
+                "{style:?}: same plain text"
+            );
+            assert_eq!(rich(&menu), style != MenuRefStyle::Plain, "{style:?}");
+        }
+        assert_eq!(app.tabs[0].view().map(|v| v.undo.len()), undo);
+    }
+
     #[test]
     fn menu_pills_take_the_lane_of_the_graph_row() {
         use crate::overlay::{LabelPart, PillKind, PillLook};
@@ -25493,6 +25608,342 @@ pub(crate) mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Every context menu the app builds, opened on a Git flow repository
+    /// with a tag, a submodule, a stash and file changes of every kind in
+    /// every list (finding #64, update 26: icons and shortcuts are checked
+    /// across all of them). The menus are opened like the app does.
+    pub(crate) fn every_menu() -> Vec<(String, ContextMenu)> {
+        let at = iced::Point::ORIGIN;
+        let mut app = flow_app();
+        {
+            let view = app.tabs[0].view_mut().unwrap();
+            let mut snapshot = (*view.snapshot).clone();
+            snapshot.refs.push(git_core::Reference {
+                name: "v1.0".into(),
+                kind: git_core::RefKind::Tag,
+                target: "c".into(),
+                is_head: false,
+                upstream: None,
+                ahead_behind: None,
+            });
+            view.snapshot = Arc::new(snapshot);
+            view.submodules = vec![submodule(
+                "libs/sub",
+                git_core::submodule::SubmoduleState::Current,
+            )];
+        }
+        let snapshot = Arc::clone(&app.tabs[0].view().unwrap().snapshot);
+        let mut messages: Vec<(String, Message)> = Vec::new();
+        for r in &snapshot.refs {
+            messages.push((
+                format!("ref {}", r.name),
+                Message::BranchContextMenu {
+                    name: r.name.clone(),
+                    kind: r.kind,
+                    position: at,
+                },
+            ));
+        }
+        for id in snapshot.commits.iter().map(|c| c.id.clone()) {
+            messages.push((
+                format!("commit {id}"),
+                Message::CommitContextMenu { id, position: at },
+            ));
+        }
+        for remote in &snapshot.remotes {
+            messages.push((
+                format!("remote {remote}"),
+                Message::RemoteContextMenu {
+                    name: remote.clone(),
+                    position: at,
+                },
+            ));
+        }
+        messages.extend([
+            (
+                "stash".to_owned(),
+                Message::StashContextMenu {
+                    id: "s".into(),
+                    position: at,
+                },
+            ),
+            (
+                "submodule".to_owned(),
+                Message::SubmoduleContextMenu {
+                    path: "libs/sub".into(),
+                    position: at,
+                },
+            ),
+            ("submodules".to_owned(), Message::SubmodulesHeaderMenu(at)),
+            ("gitflow start".to_owned(), Message::FlowStartMenu(at)),
+            ("pull".to_owned(), Message::PullMenu(at)),
+            ("graph columns".to_owned(), Message::GraphColumnMenu(at)),
+            ("identity".to_owned(), Message::IdentityMenu(at)),
+            ("staged header".to_owned(), Message::StagedHeaderMenu(at)),
+        ]);
+        for kind in [
+            git_core::ChangeKind::Added,
+            git_core::ChangeKind::Modified,
+            git_core::ChangeKind::Deleted,
+            git_core::ChangeKind::Untracked,
+            git_core::ChangeKind::Conflicted,
+        ] {
+            for (area, stash) in [
+                (FileArea::Unstaged, None),
+                (FileArea::Staged, None),
+                (FileArea::Commit, None),
+                (FileArea::Commit, Some(git_core::StashPart::Unstaged)),
+            ] {
+                let mut change = file("src/a.rs");
+                change.kind = kind;
+                messages.push((
+                    format!("file {kind:?} {area:?} {stash:?}"),
+                    Message::FileContextMenu {
+                        file: change,
+                        area,
+                        stash,
+                        position: at,
+                    },
+                ));
+            }
+        }
+        let mut menus = Vec::new();
+        for (label, message) in messages {
+            app.context_menu = None;
+            let _ = app.update(message);
+            if let Some(menu) = app.context_menu.take() {
+                menus.push((label, menu));
+            }
+        }
+        // A branch dropped onto another one.
+        let _ = app.update(Message::BranchDragStart {
+            name: "develop".into(),
+            kind: git_core::RefKind::LocalBranch,
+        });
+        let _ = app.update(Message::BranchDropped {
+            name: "main".into(),
+            kind: git_core::RefKind::LocalBranch,
+            position: at,
+        });
+        if let Some(menu) = app.context_menu.take() {
+            menus.push(("drop".to_owned(), menu));
+        }
+        menus
+    }
+
+    /// A key press of `chord` as the subscription sends it.
+    fn key_press(chord: crate::actions::Chord) -> Message {
+        let (key, modifiers) = chord.press(crate::actions::MAC);
+        let shortcut = crate::shortcuts::shortcut_with_modified(&key, &key, modifiers)
+            .expect("a registered chord");
+        Message::KeyPressed {
+            shortcut,
+            key,
+            modifiers,
+        }
+    }
+
+    fn shown_chord(id: Shortcut) -> crate::actions::Chord {
+        crate::actions::shown_chord(id, crate::actions::MAC).expect("a shortcut")
+    }
+
+    fn file_menu_at(app: &mut App, path: &str, area: FileArea) {
+        let _ = app.update(Message::FileContextMenu {
+            file: file(path),
+            area,
+            stash: None,
+            position: iced::Point::ORIGIN,
+        });
+        assert!(app.context_menu.is_some());
+    }
+
+    /// Finding #64 (update 26): while a file menu is open, S stages and U
+    /// unstages the menu's file (not the selected one) and closes the
+    /// menu, like Enter on the entry; the global action does not run as
+    /// well.
+    #[test]
+    fn menu_shortcuts_run_their_entry_on_the_menu_target() {
+        let mut app = staging_app(&["a", "b"], &["c", "d"]);
+        let _ = app.update(Message::DiffOpened(crate::repo_view::diff_request(
+            &file("a"),
+            false,
+        )));
+        file_menu_at(&mut app, "b", FileArea::Unstaged);
+        let _ = app.update(key_press(shown_chord(Shortcut::StageSelected)));
+        assert!(app.context_menu.is_none(), "closed");
+        assert_eq!(running_args(&app), ["Stage b"]);
+        assert!(!app.status.contains("still running"), "{}", app.status);
+        assert!(app.toasts.list.is_empty());
+
+        let mut app = staging_app(&[], &["c", "d"]);
+        let _ = app.update(Message::DiffOpened(crate::repo_view::diff_request(
+            &file("c"),
+            true,
+        )));
+        file_menu_at(&mut app, "d", FileArea::Staged);
+        let _ = app.update(key_press(shown_chord(Shortcut::UnstageSelected)));
+        assert!(app.context_menu.is_none());
+        assert_eq!(running_args(&app), ["Unstage d"]);
+        assert!(app.toasts.list.is_empty());
+
+        // S is not shown in the Staged menu: ignored, the menu stays.
+        file_menu_at(&mut app, "c", FileArea::Staged);
+        let _ = app.update(key_press(shown_chord(Shortcut::StageSelected)));
+        assert!(app.context_menu.is_some());
+        assert_eq!(running_args(&app), ["Unstage d"]);
+    }
+
+    /// Finding #64 (update 26): a disabled entry keeps the menu open and
+    /// its key shows the reason (ADR-044); a key no entry shows changes
+    /// nothing; Esc still closes the menu and the arrows go to the
+    /// highlight as before.
+    #[test]
+    fn menu_shortcut_of_a_disabled_entry_says_why() {
+        let mut app = staging_app(&["a"], &[]);
+        let _ = app.update(Message::GitDetected(git_core::GitAvailability::Missing));
+        file_menu_at(&mut app, "a", FileArea::Unstaged);
+        let _ = app.update(key_press(shown_chord(Shortcut::StageSelected)));
+        assert!(app.context_menu.is_some(), "stays open");
+        let toast = app.toasts.list.last().expect("reason shown");
+        assert_eq!(toast.title, NOT_POSSIBLE);
+        assert!(!toast.text.trim().is_empty());
+        assert!(running_args(&app).is_empty());
+
+        let mut app = staging_app(&["a"], &[]);
+        file_menu_at(&mut app, "a", FileArea::Unstaged);
+        // Ctrl+B (new branch) is no entry of this menu: nothing happens.
+        let _ = app.update(key_press(shown_chord(Shortcut::CreateBranch)));
+        assert!(app.context_menu.is_some());
+        assert!(app.form.is_none() && app.modal.is_none());
+        assert!(app.toasts.list.is_empty());
+        // ↓ moves the highlight (through the usual shortcut path).
+        let _ = app.update(key_press(shown_chord(Shortcut::Navigate(
+            crate::nav::Move::Next,
+        ))));
+        let _ = app.update(checked(Shortcut::Navigate(crate::nav::Move::Next), false));
+        assert_eq!(
+            app.context_menu.as_ref().and_then(|m| m.highlighted),
+            Some(0)
+        );
+        let _ = app.update(key_press(shown_chord(Shortcut::Close)));
+        assert!(app.context_menu.is_none(), "Esc closes");
+        assert!(running_args(&app).is_empty());
+    }
+
+    /// Finding #64 (update 26): in every menu the app builds, each shown
+    /// shortcut comes from the registry and runs its own entry (an
+    /// enabled one closes the menu); no two entries of a menu show the
+    /// same key, and no menu shortcut takes Enter, Esc, the arrows or
+    /// Shift+F10 away from the menu.
+    #[test]
+    fn every_shown_menu_shortcut_runs_its_entry() {
+        use crate::actions::{ChordKey, MAC};
+        use crate::overlay::MenuShortcut;
+        use iced::keyboard::key::Named;
+        let reserved = |chord: &crate::actions::Chord| {
+            matches!(
+                chord.key,
+                ChordKey::Named(
+                    Named::Enter
+                        | Named::Escape
+                        | Named::ArrowUp
+                        | Named::ArrowDown
+                        | Named::F10
+                        | Named::ContextMenu
+                )
+            )
+        };
+        let mut shown = 0;
+        for (name, menu) in every_menu() {
+            let mut chords = Vec::new();
+            for (index, entry) in menu.entries.iter().enumerate() {
+                let MenuEntry::Item {
+                    label,
+                    shortcut: Some(shortcut),
+                    enabled,
+                    ..
+                } = entry
+                else {
+                    continue;
+                };
+                let Some(chord) = shortcut.chord(MAC) else {
+                    assert!(matches!(shortcut, MenuShortcut::Note(_)), "{name}: {label}");
+                    continue;
+                };
+                shown += 1;
+                assert_eq!(shortcut.text(), chord.label(MAC), "{name}: {label}");
+                assert!(!reserved(&chord), "{name}: {label} takes a menu key");
+                assert!(
+                    !chords.contains(&chord),
+                    "{name}: {label} repeats a shortcut"
+                );
+                chords.push(chord);
+                let (key, modifiers) = chord.press(MAC);
+                assert_eq!(
+                    menu.shortcut_entry(&key, modifiers, MAC),
+                    Some(index),
+                    "{name}: {label}"
+                );
+                let mut app = flow_app();
+                app.context_menu = Some(menu.clone());
+                let _ = app.update(key_press(chord));
+                if *enabled {
+                    assert!(app.context_menu.is_none(), "{name}: {label} did not run");
+                } else {
+                    assert!(app.context_menu.is_some(), "{name}: {label}");
+                    assert!(!app.toasts.list.is_empty(), "{name}: {label} says nothing");
+                }
+            }
+        }
+        // Stage, Unstage and Fetch all show theirs.
+        assert!(shown >= 3, "{shown}");
+    }
+
+    /// Finding #64 (update 26): check marks and icons share the column on
+    /// the left, so no menu mixes them; every file menu has the icons of
+    /// the table in ADR-064, the editor entry included, and no copy or
+    /// ignore entry has one.
+    #[test]
+    fn menus_never_mix_checks_and_icons() {
+        use crate::icons::Icon;
+        let menus = every_menu();
+        for name in ["ref develop", "commit c", "drop", "graph columns", "pull"] {
+            assert!(menus.iter().any(|(n, _)| n == name), "{name} not opened");
+        }
+        for (name, menu) in &menus {
+            let checks = menu
+                .entries
+                .iter()
+                .any(|e| matches!(e, MenuEntry::Check { .. }));
+            let icons = menu
+                .entries
+                .iter()
+                .any(|e| e.look().is_some_and(|l| l.icon.is_some()));
+            assert!(!(checks && icons), "{name} mixes check marks and icons");
+        }
+        let file_icon = |label: &str| match label {
+            "Stage" => Some(Icon::Plus),
+            "Unstage" => Some(Icon::Minus),
+            "Discard changes" => Some(Icon::Trash),
+            "Open in external editor" => Some(Icon::Editor),
+            "Open in external diff tool" => Some(Icon::ExternalTool),
+            "File blame" => Some(Icon::Blame),
+            "File history" => Some(Icon::History),
+            "Open file location" => Some(Icon::FolderOpen),
+            _ => None,
+        };
+        let mut file_menus = 0;
+        for (name, menu) in menus.iter().filter(|(n, _)| n.starts_with("file ")) {
+            file_menus += 1;
+            for entry in &menu.entries {
+                if let (Some(label), Some(look)) = (entry.label(), entry.look()) {
+                    assert_eq!(look.icon, file_icon(label), "{name}: {label}");
+                }
+            }
+        }
+        assert_eq!(file_menus, 20);
     }
 
     /// M19-03: every disabled entry of the context menus (file, commit,
@@ -26462,7 +26913,10 @@ pub(crate) mod tests {
         ));
         assert!(matches!(
             global_event(press(Modifiers::CTRL), event::Status::Ignored, id),
-            Some(Message::Shortcut(Shortcut::NextTab))
+            Some(Message::KeyPressed {
+                shortcut: Shortcut::NextTab,
+                ..
+            })
         ));
         // A multi-line editor that took Tab keeps it.
         assert!(global_event(press(Modifiers::empty()), event::Status::Captured, id).is_none());

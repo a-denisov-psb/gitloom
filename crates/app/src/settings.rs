@@ -351,6 +351,50 @@ pub struct Appearance {
     /// Details panel right of the graph or below it (finding #44); set by
     /// the status bar and the palette, not in Preferences.
     pub details_panel: crate::panes::DetailsPanelPosition,
+    /// "Names in context menus" (finding #64, ADR-064).
+    pub menu_ref_style: MenuRefStyle,
+}
+
+/// How ref names inside context menu labels look (finding #64, ADR-064).
+/// Graph pills are not affected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MenuRefStyle {
+    /// Ordinary text, part of the plain label.
+    Plain,
+    /// Bold, in the lane color of the ref's commit, without a frame.
+    #[default]
+    Colored,
+    /// Framed and filled in the lane color, like the graph.
+    Pills,
+}
+
+impl MenuRefStyle {
+    pub const ALL: [Self; 3] = [Self::Plain, Self::Colored, Self::Pills];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Plain => "Plain",
+            Self::Colored => "Colored",
+            Self::Pills => "Pills",
+        }
+    }
+
+    /// The style stored as `value`; an unknown value is Colored.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "plain" => Self::Plain,
+            "pills" => Self::Pills,
+            _ => Self::Colored,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MenuRefStyle {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Ok(Self::parse(&value))
+    }
 }
 
 impl Default for Appearance {
@@ -366,6 +410,7 @@ impl Default for Appearance {
             graph_date: true,
             graph_sha: true,
             details_panel: crate::panes::DetailsPanelPosition::Right,
+            menu_ref_style: MenuRefStyle::default(),
         }
     }
 }
@@ -1893,6 +1938,36 @@ mod tests {
         assert_eq!(settings.appearance.zoom_percent, 100);
         assert_eq!(settings.tools, ExternalTools::default());
         assert_eq!(parse("{}"), Ok(Settings::default()));
+    }
+
+    /// Finding #64 (update 26): "Names in context menus" is Colored when
+    /// nothing or an unknown value is stored; every value survives a save.
+    #[test]
+    fn menu_ref_style_defaults_to_colored_and_round_trips() {
+        assert_eq!(
+            parse("{}").unwrap().appearance.menu_ref_style,
+            MenuRefStyle::Colored
+        );
+        for (stored, style) in [
+            ("plain", MenuRefStyle::Plain),
+            ("colored", MenuRefStyle::Colored),
+            ("pills", MenuRefStyle::Pills),
+            ("rainbow", MenuRefStyle::Colored),
+        ] {
+            let text = format!(r#"{{"appearance": {{"menu_ref_style": "{stored}"}}}}"#);
+            assert_eq!(parse(&text).unwrap().appearance.menu_ref_style, style);
+        }
+        for style in MenuRefStyle::ALL {
+            let mut settings = Settings::default();
+            settings.appearance.menu_ref_style = style;
+            assert_eq!(
+                parse(&to_json(&settings))
+                    .unwrap()
+                    .appearance
+                    .menu_ref_style,
+                style
+            );
+        }
     }
 
     #[test]
