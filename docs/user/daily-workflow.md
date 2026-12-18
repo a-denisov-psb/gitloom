@@ -4,7 +4,7 @@
 
 Every commit is a row: branch and tag pills, the lane graph, the message, author, date and SHA. Each branch keeps its lane and color; merges and forks are curved lines. Local and remote branches on the same commit share one pill (a cloud icon names the remotes in its tooltip); more references collapse into "+N". Local branches show how many commits they are ahead (↑) or behind (↓) their upstream. Stashes are dashed squares with a stash icon attached to their base commit, labelled "WIP on <branch>" (or the message you gave). Large histories are cut off at 100 000 commits ("History truncated").
 
-- The checked-out branch stands out: its pill is solid in the branch's color with bold text, and its commit has a ring around the node (also a merge or a detached HEAD).
+- The commit of the checked-out branch has a thin ring around its node in the branch's color (also a merge or a detached HEAD), so you find it quickly while scrolling.
 - Click a commit for its details in the details panel (right of the graph, or below it when pinned to the bottom); click a file there to see its diff.
 - Small pills at the right of the commit message mark where the age changes ("just now", "25 minutes ago", "yesterday", "3 days ago", "2 months ago"); they update every minute.
 - Ctrl+click and Shift+click (or Shift+↑/↓) select several commits; the details panel lists them.
