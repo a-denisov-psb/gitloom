@@ -1048,9 +1048,13 @@ fn identities(app: &App) -> Element<'_, Message> {
             .align_y(iced::Center);
         if default {
             line = line.push(
-                container(text("Default").size(11))
-                    .padding([1, 6])
-                    .style(theme::ref_pill(git_core::RefKind::LocalBranch, true, None)),
+                container(
+                    text("Default")
+                        .size(11)
+                        .font(crate::overlay::HEAD_PILL_FONT),
+                )
+                .padding([1, 6])
+                .style(theme::head_pill(git_core::RefKind::LocalBranch, None)),
             );
         }
         line = line.push(space::horizontal());

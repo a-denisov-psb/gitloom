@@ -382,6 +382,19 @@ Finding #61. The GitKraken item is in section 8 (not blocking).
 - [ ] Manage themes…: the preview pills use the lane colors of the edited theme.
 - [ ] Zoom 125 % and 150 %: menus stay inside the window.
 
+## 7zb. HEAD highlight in the graph (finding #65) (Windows required, Linux checked in CI)
+
+- [ ] The pill of the checked-out branch is solid in its lane color with bold text and a check mark; other local, remote and tag pills look as before.
+- [ ] The commit node of the checked-out branch has a ring in the lane color with a visible gap; with an avatar there are two rings.
+- [ ] Check out another branch: the highlight moves with it, also after commit, merge and undo.
+- [ ] A merge commit as HEAD (merge feature into develop): small ring around the merge point.
+- [ ] Detached HEAD (check out a commit): the "HEAD" pill is solid, the commit has the ring.
+- [ ] Select and hover the HEAD row: the ring stays visible; stash nodes and the WIP row never have a ring.
+- [ ] Narrow the Graph column until the lanes overflow: no ring is cut off or drawn without its node.
+- [ ] Dusk, Studio Dark, Light and Sepia: pill text and ring are readable; Manage themes… preview shows both.
+- [ ] Context menus (also "Pills" style) look as before.
+- [ ] Zoom 125 % and 150 %: ring and pill are not cut off by the row.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:
@@ -408,3 +421,4 @@ Compare in a current GitKraken and write the answer next to each item:
 - [ ] M18-06 (#52): does GitKraken close the diff when switching tabs? (Gitloom: yes, also blame and file history; a conflict view with unsaved work stays.)
 - [ ] Finding #61: does GitKraken offer to delete an orphaned `index.lock` or `HEAD.lock` (and does it check for running Git processes)? (Gitloom: "Delete lock & retry", disabled while a Git process runs.)
 - [ ] Finding #63: does GitKraken keep graph column widths per repository or globally?
+- [ ] Finding #65: how does GitKraken 7.5.2 mark the checked-out branch and its commit in the graph? (Gitloom: solid pill in the lane color with bold text, halo ring around the commit node.)
