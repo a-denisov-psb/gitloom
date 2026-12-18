@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7za); 1.0.0 is released from `develop` when the maintainer asks.
+**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7zb); 1.0.0 is released from `develop` when the maintainer asks.
 
 Single release line (ADR-042): everything from M7 on ships with **1.0.0**. Milestones end without a release; Claude Code continues with the next planned milestone. 1.0.0 (M6-15) is released from `develop` after M20 and the maintainer's full run of `docs/RELEASE-CHECKLIST.md`, only when the maintainer asks.
 
@@ -154,6 +154,8 @@ Files of a commit and entries of the file history open in the external editor in
 Preferences → External tools has no hard-coded editor and tool presets any more: the user builds a list of tools (name plus commands for opening, diffing and merging) and picks one entry for each purpose, and a fresh installation has exactly one entry, VS Code, which can be edited, deleted and restored. Details: [`milestones/M20-tool-list.md`](milestones/M20-tool-list.md).
 
 Finding #58 (planning update 19, branch `fix/edit-exclusive-commits`, on `develop`): message and author of a commit can only be changed when no other local branch and no tag contains it (`EditBlock::SharedWith`, ADR-051 amendment); the notes "<ref> keeps the old commit" are gone; a stash whose base commit is no longer in the history is drawn without a line. Checklist 7u.
+
+Finding #65 (planning update 27, branch `feature/head-highlight`, waiting for the maintainer's approval): the checked-out branch is easy to find in the graph. Its pill (and the "HEAD" pill of a detached HEAD) is solid in the lane color with bold white or near-black text; remote and tag pills keep their style. The HEAD commit's node (initials, avatar, merge point, detached HEAD) has a 2 px halo ring in the lane color with a 2.5 px gap, mixed towards the text color until it has 3:1 on the graph, the selected and the hovered row; stash nodes and the WIP row never have one. Graph, theme preview and the identity "Default" pill only; context menus unchanged. ADR-065, checklist 7zb.
 
 Finding #64 (planning updates 25 and 26, branch `feature/context-menu-look`, on `develop`): context menus show ref names in a style chosen in Preferences → Appearance ("Names in context menus": Plain, Colored by default, Pills; `menu_ref_style`), in the lane color of the ref's commit (fallback: the kind's color; tags stay yellow), and the graph pills use the lane color too. Main and dangerous actions, including the stage, discard, editor, diff tool, blame, history and file location entries of the file menus, have a Lucide icon in a column on the left (`MenuEntry` icon and tone, rich label with a plain-text accessor); reset/delete/drop stash/discard use the danger color. The shortcut a menu shows runs its entry while the menu is open (on the menu's own target; a disabled entry shows its reason). Header, submodule and column menus are unchanged. ADR-064, checklist 7za.
 
