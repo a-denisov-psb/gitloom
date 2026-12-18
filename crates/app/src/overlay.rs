@@ -377,7 +377,6 @@ impl MessageDialog {
 
 /// Kind of a ref name drawn as a pill in a menu label (finding #64).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // Used by the ref menus (next commit).
 pub enum PillKind {
     Local,
     Remote,
@@ -422,13 +421,11 @@ pub struct RefPart {
 
 /// Part of a rich menu label: plain text or a ref pill.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // Used by the ref menus (next commit).
 pub enum LabelPart {
     Text(String),
     Ref(RefPart),
 }
 
-#[allow(dead_code)] // Used by the ref menus (next commit).
 impl LabelPart {
     /// Text part.
     pub fn text(text: impl Into<String>) -> Self {
@@ -499,7 +496,6 @@ pub enum MenuEntry {
     Separator,
 }
 
-#[allow(dead_code)] // Used by the ref menus (next commit).
 impl MenuEntry {
     pub fn check(label: impl Into<String>, checked: bool, message: Message) -> Self {
         Self::Check {
@@ -574,7 +570,6 @@ impl MenuEntry {
 
 /// Fills in the look of every ref pill of `entries` with `lookup` (the
 /// graph's lane colors, finding #64).
-#[allow(dead_code)] // Used by the ref menus (next commit).
 pub fn resolve_pills(entries: &mut [MenuEntry], lookup: impl Fn(&str, PillKind) -> PillLook) {
     for entry in entries {
         if let Some(look) = entry.look_mut() {
@@ -671,26 +666,46 @@ pub fn pill_width(part: &RefPart) -> f32 {
     width
 }
 
-/// Text parts are drawn trimmed; empty ones not at all.
-pub fn drawn_parts(parts: &[LabelPart]) -> impl Iterator<Item = &LabelPart> {
-    parts
-        .iter()
-        .filter(|part| !matches!(part, LabelPart::Text(t) if t.trim().is_empty()))
+/// The parts of a rich label as the view draws them: text parts trimmed
+/// (empty ones left out), each with whether a [`MENU_PART_GAP`] comes
+/// before it: where the label has a space between two drawn parts
+/// ("Rename <pill>…" keeps the "…" at the pill).
+pub fn drawn_parts(parts: &[LabelPart]) -> Vec<(bool, LabelPart)> {
+    let mut drawn: Vec<(bool, LabelPart)> = Vec::new();
+    let mut space = false;
+    for part in parts {
+        match part {
+            LabelPart::Text(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    space |= !text.is_empty();
+                    continue;
+                }
+                space |= text.starts_with(char::is_whitespace);
+                drawn.push((space && !drawn.is_empty(), LabelPart::text(trimmed)));
+                space = text.ends_with(char::is_whitespace);
+            }
+            LabelPart::Ref(_) => {
+                drawn.push((space && !drawn.is_empty(), part.clone()));
+                space = false;
+            }
+        }
+    }
+    drawn
 }
 
 /// Width of a rich label as the view draws it.
 fn parts_width(parts: &[LabelPart]) -> f32 {
-    let mut count: usize = 0;
-    let width: f32 = drawn_parts(parts)
-        .map(|part| {
-            count += 1;
-            match part {
-                LabelPart::Text(text) => text_width(text.trim(), MENU_LABEL_SIZE),
+    drawn_parts(parts)
+        .iter()
+        .map(|(gap, part)| {
+            let gap = if *gap { MENU_PART_GAP } else { 0.0 };
+            gap + match part {
+                LabelPart::Text(text) => text_width(text, MENU_LABEL_SIZE),
                 LabelPart::Ref(part) => pill_width(part),
             }
         })
-        .sum();
-    width + MENU_PART_GAP * count.saturating_sub(1) as f32
+        .sum()
 }
 
 /// Width of an item's label: plain or rich.
@@ -794,7 +809,7 @@ fn shortened_part(
         }),
     };
     let text = match part {
-        LabelPart::Text(text) => text.trim(),
+        LabelPart::Text(text) => text.as_str(),
         LabelPart::Ref(r) => r.name.as_str(),
     };
     let fits_after = |candidate: &str| {
@@ -826,12 +841,7 @@ fn fit_parts(
         return parts.to_vec();
     }
     let mut kept: Vec<LabelPart> = Vec::new();
-    for part in drawn_parts(parts) {
-        let part = match part {
-            LabelPart::Text(text) => LabelPart::text(text.trim()),
-            LabelPart::Ref(_) => part.clone(),
-        };
-        let part = &part;
+    for part in parts {
         let mut with = kept.clone();
         with.push(part.clone());
         if fits(&with) {
@@ -863,16 +873,7 @@ fn fit_parts(
         }
         break;
     }
-    // Spaces between parts were trimmed for drawing; keep the plain label
-    // readable.
-    let mut spaced = Vec::new();
-    for (index, part) in kept.into_iter().enumerate() {
-        if index > 0 {
-            spaced.push(LabelPart::text(" "));
-        }
-        spaced.push(part);
-    }
-    spaced
+    kept
 }
 
 impl ContextMenu {

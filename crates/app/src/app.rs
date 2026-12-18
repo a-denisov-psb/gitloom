@@ -6833,7 +6833,14 @@ impl App {
     /// A context menu whose disabled entries all say why (M19-03, ADR-044
     /// amendment): an entry without a reason gets the reason why Git
     /// cannot write, if that is what blocks it.
+    /// Ref names in the labels are pills in the lane color of their
+    /// commit, like in the graph (finding #64).
     fn menu(&self, position: iced::Point, mut entries: Vec<MenuEntry>) -> ContextMenu {
+        if let Some(view) = self.active_tab().and_then(Tab::view) {
+            crate::overlay::resolve_pills(&mut entries, |name, kind| {
+                view.snapshot.pill_look(name, kind)
+            });
+        }
         if let Some(reason) = self.write_block() {
             explain_disabled(&mut entries, &reason);
         }
@@ -25364,6 +25371,105 @@ pub(crate) mod tests {
         }
         view.snapshot = Arc::new(snapshot);
         app
+    }
+
+    /// Finding #64: the ref pills of a menu get the lane color of the row
+    /// of their commit, the color the graph pill of that row has; a ref
+    /// whose commit has no row gets the fallback (no lane), no crash.
+    #[test]
+    fn menu_pills_take_the_lane_of_the_graph_row() {
+        use crate::overlay::{LabelPart, PillKind, PillLook};
+        let mut app = checkout_app();
+        let view = app.tabs[0].view_mut().unwrap();
+        let mut snapshot = (*view.snapshot).clone();
+        snapshot.refs.push(git_core::Reference {
+            name: "gone".into(),
+            kind: git_core::RefKind::LocalBranch,
+            target: "not-loaded".into(),
+            is_head: false,
+            upstream: None,
+            ahead_behind: None,
+        });
+        view.snapshot = Arc::new(snapshot);
+        let snapshot = Arc::clone(&app.tabs[0].view().unwrap().snapshot);
+        let index = snapshot.index["c"];
+        let graph_lane = snapshot
+            .layout
+            .row(snapshot.row_of(index))
+            .map(|row| row.color.0);
+        assert!(graph_lane.is_some());
+        let pills = |app: &mut App, name: &str, kind, label: &str| {
+            let _ = app.update(Message::BranchContextMenu {
+                name: name.into(),
+                kind,
+                position: iced::Point::ORIGIN,
+            });
+            let menu = app.context_menu.take().unwrap();
+            let entry = menu
+                .entries
+                .iter()
+                .find(|e| e.label() == Some(label))
+                .unwrap_or_else(|| panic!("{label}"));
+            entry
+                .look()
+                .map(|look| {
+                    look.parts
+                        .iter()
+                        .filter_map(|p| match p {
+                            LabelPart::Ref(r) => Some((r.name.clone(), r.kind, r.look)),
+                            LabelPart::Text(_) => None,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        let local = git_core::RefKind::LocalBranch;
+        // origin/main is on main's commit: combined, like in the graph.
+        let head = PillLook {
+            lane: graph_lane,
+            head: true,
+            remote: true,
+        };
+        assert_eq!(
+            pills(&mut app, "topic", local, "Merge topic into main"),
+            [
+                (
+                    "topic".into(),
+                    PillKind::Local,
+                    // Combined with origin/topic on its commit.
+                    PillLook {
+                        lane: graph_lane,
+                        head: false,
+                        remote: true
+                    }
+                ),
+                ("main".into(), PillKind::Local, head),
+            ]
+        );
+        assert_eq!(
+            pills(
+                &mut app,
+                "origin/feature",
+                git_core::RefKind::RemoteBranch,
+                "Checkout origin/feature"
+            ),
+            [(
+                "origin/feature".into(),
+                PillKind::Remote,
+                PillLook {
+                    lane: graph_lane,
+                    head: false,
+                    remote: false
+                }
+            )]
+        );
+        assert_eq!(
+            pills(&mut app, "gone", local, "Merge gone into main"),
+            [
+                ("gone".into(), PillKind::Local, PillLook::default()),
+                ("main".into(), PillKind::Local, head),
+            ]
+        );
     }
 
     /// Labels of disabled entries without a reason in the open menu.

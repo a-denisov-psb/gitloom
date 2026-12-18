@@ -793,6 +793,72 @@ impl RepoSnapshot {
         }
     }
 
+    /// Lane color id of the row of commit `id`, if it is in the graph.
+    pub fn lane_of(&self, id: &str) -> Option<u32> {
+        let index = *self.index.get(id)?;
+        self.layout.row(self.row_of(index)).map(|row| row.color.0)
+    }
+
+    /// Look of the pill of ref `name` of `kind` in a menu label (finding
+    /// #64, ADR-064), like its pill in the graph: the lane color of the
+    /// row of its commit (`None` if the ref or its commit has no row:
+    /// hidden, not loaded); a remote branch combined with a same-named
+    /// local branch on its commit takes the local branch's lane; a local
+    /// branch combined like that shows the cloud icon.
+    pub fn pill_look(
+        &self,
+        name: &str,
+        kind: crate::overlay::PillKind,
+    ) -> crate::overlay::PillLook {
+        use crate::overlay::{PillKind, PillLook};
+        use git_core::RefKind;
+        let find =
+            |kind: RefKind, name: &str| self.refs.iter().find(|r| r.kind == kind && r.name == name);
+        let combined = |local: &Reference, remote: &Reference| {
+            remote.local_name() == local.name && remote.target == local.target
+        };
+        match kind {
+            PillKind::Head => PillLook {
+                lane: match &self.head {
+                    Head::Detached { target } => self.lane_of(target),
+                    _ => None,
+                },
+                head: true,
+                remote: false,
+            },
+            PillKind::Local => {
+                let local = find(RefKind::LocalBranch, name);
+                PillLook {
+                    lane: local.and_then(|r| self.lane_of(&r.target)),
+                    head: local.map_or(self.head.branch() == Some(name), |r| r.is_head),
+                    remote: local.is_some_and(|local| {
+                        self.refs
+                            .iter()
+                            .any(|r| r.kind == RefKind::RemoteBranch && combined(local, r))
+                    }),
+                }
+            }
+            PillKind::Remote => {
+                let remote = find(RefKind::RemoteBranch, name);
+                let local = remote.and_then(|remote| {
+                    self.refs
+                        .iter()
+                        .find(|r| r.kind == RefKind::LocalBranch && combined(r, remote))
+                });
+                PillLook {
+                    lane: local.or(remote).and_then(|r| self.lane_of(&r.target)),
+                    head: false,
+                    remote: false,
+                }
+            }
+            PillKind::Tag => PillLook {
+                lane: find(RefKind::Tag, name).and_then(|r| self.lane_of(&r.target)),
+                head: false,
+                remote: false,
+            },
+        }
+    }
+
     pub fn refs_at(&self, index: usize) -> impl Iterator<Item = &Reference> {
         self.refs_by_commit
             .get(&index)
@@ -938,6 +1004,114 @@ mod tests {
             ["main"]
         );
         assert_eq!(snapshot.refs_at(1).count(), 0);
+    }
+
+    /// Finding #64: menu pills take the lane color of the row of their
+    /// commit, like the graph; combined pills the local branch's lane;
+    /// refs without a row the fallback (`None`).
+    #[test]
+    fn pill_look_follows_the_graph() {
+        use crate::overlay::{PillKind, PillLook};
+        // c (main) -> a; b (topic, origin/topic, v1) -> a.
+        let log = Log {
+            commits: vec![
+                commit("c", &["a"], 3),
+                commit("b", &["a"], 2),
+                commit("a", &[], 1),
+            ],
+            truncated: false,
+        };
+        let head = Head::Branch {
+            name: "main".into(),
+            target: "c".into(),
+        };
+        let mut remote = reference("origin/topic", "b");
+        remote.kind = RefKind::RemoteBranch;
+        let mut other = reference("origin/main", "a");
+        other.kind = RefKind::RemoteBranch;
+        let mut tag = reference("v1", "b");
+        tag.kind = RefKind::Tag;
+        let mut gone = reference("old", "unloaded");
+        gone.kind = RefKind::LocalBranch;
+        let refs = vec![
+            reference("main", "c"),
+            reference("topic", "b"),
+            remote,
+            other,
+            tag,
+            gone,
+        ];
+        let snapshot =
+            RepoSnapshot::build(log, head, refs, Vec::new(), WorkingTree::default()).unwrap();
+        let lane = |id: &str| {
+            let row = snapshot.row_of(snapshot.index[id]);
+            Some(snapshot.layout.row(row).unwrap().color.0)
+        };
+        assert_ne!(lane("c"), lane("b"), "two lanes");
+        assert_eq!(
+            snapshot.pill_look("main", PillKind::Local),
+            PillLook {
+                lane: lane("c"),
+                head: true,
+                remote: false
+            }
+        );
+        // Combined with origin/topic on its commit: cloud icon; the remote
+        // branch takes the local branch's lane.
+        assert_eq!(
+            snapshot.pill_look("topic", PillKind::Local),
+            PillLook {
+                lane: lane("b"),
+                head: false,
+                remote: true
+            }
+        );
+        assert_eq!(
+            snapshot.pill_look("origin/topic", PillKind::Remote).lane,
+            lane("b")
+        );
+        // A remote branch without a local one: the lane of its commit.
+        assert_eq!(
+            snapshot.pill_look("origin/main", PillKind::Remote).lane,
+            lane("a")
+        );
+        assert_eq!(snapshot.pill_look("v1", PillKind::Tag).lane, lane("b"));
+        // No row (commit not loaded) or unknown: fallback.
+        assert_eq!(
+            snapshot.pill_look("old", PillKind::Local),
+            PillLook::default()
+        );
+        assert_eq!(
+            snapshot.pill_look("nope", PillKind::Remote),
+            PillLook::default()
+        );
+        assert_eq!(snapshot.pill_look("HEAD", PillKind::Head).lane, None);
+        // The same color id the graph row uses for its pill.
+        assert_eq!(
+            snapshot.lane_of("b"),
+            snapshot.layout.row(snapshot.row_of(1)).map(|r| r.color.0)
+        );
+
+        let detached = RepoSnapshot::build(
+            Log {
+                commits: vec![commit("a", &[], 1)],
+                truncated: false,
+            },
+            Head::Detached { target: "a".into() },
+            Vec::new(),
+            Vec::new(),
+            dirty(),
+        )
+        .unwrap();
+        // With the WIP row the commit is in row 1.
+        assert_eq!(
+            detached.pill_look("HEAD", PillKind::Head),
+            PillLook {
+                lane: detached.layout.row(1).map(|r| r.color.0),
+                head: true,
+                remote: false
+            }
+        );
     }
 
     fn two_branches() -> RepoSnapshot {

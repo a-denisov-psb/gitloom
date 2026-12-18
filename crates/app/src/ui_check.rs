@@ -3021,6 +3021,87 @@ mod tests {
         }
     }
 
+    /// Finding #64: a branch menu with pills and icons opened at the
+    /// bottom right corner stays inside the window at zoom 100, 125 and
+    /// 150 %; every item fits the menu and the labels end before the icon
+    /// column.
+    #[test]
+    fn ref_menu_with_pills_stays_inside_the_window_at_every_zoom() {
+        use crate::overlay::{MENU_ICON_GAP, MENU_ICON_SIZE};
+        let mut app = crate::app::tests::flow_app();
+        drop(simulator(&app));
+        let _ = app.update(Message::WindowResized(iced::Size::new(SIZE.0, SIZE.1)));
+        for percent in [100_u32, 125, 150] {
+            let _ = app.update(Message::ZoomTo(percent));
+            let window = app.window_size();
+            let _ = app.update(Message::BranchContextMenu {
+                name: "feature/ui/toolbar".into(),
+                kind: git_core::RefKind::LocalBranch,
+                position: iced::Point::new(window.width - 5.0, window.height - 5.0),
+            });
+            let menu = app.context_menu.as_ref().expect("menu");
+            assert!(
+                menu.entries
+                    .iter()
+                    .any(|e| e.look().is_some_and(|l| !l.parts.is_empty())),
+                "pills"
+            );
+            assert!(
+                (0..menu.entries.len()).all(|i| menu.item_fits(i)),
+                "{percent} %"
+            );
+            let origin = menu.origin(window);
+            assert!(
+                origin.x >= 0.0 && origin.y >= 0.0,
+                "{percent} %: {origin:?}"
+            );
+            assert!(origin.x + menu.width <= window.width, "{percent} %: right");
+            assert!(
+                origin.y + menu.height() <= window.height || origin.y == 0.0,
+                "{percent} %: bottom"
+            );
+            let label_end = origin.x + menu.width - 4.0 - MENU_ICON_SIZE - MENU_ICON_GAP;
+            let mut sim = iced_test::Simulator::with_size(
+                settings(),
+                (window.width, window.height),
+                app.view(),
+            );
+            for text in ["Merge", "Rename", "Copy branch name"] {
+                let found = sim.find(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+                let bounds = iced_test::selector::Bounded::bounds(&found);
+                assert!(bounds.x >= origin.x, "{percent} %: {text} left of the menu");
+                assert!(
+                    bounds.x + bounds.width <= label_end,
+                    "{percent} %: {text} reaches into the icon column"
+                );
+            }
+            drop(sim);
+            app.context_menu = None;
+        }
+    }
+
+    /// Finding #64: branch and commit menus with pills, icons and the
+    /// danger tone in Dusk and Light.
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ui_check_ref_menus() {
+        for id in ["dusk", "light"] {
+            let mut app = crate::app::tests::flow_app();
+            app.settings.appearance.theme = crate::settings::ThemeChoice::theme(id);
+            let _ = app.update(Message::BranchContextMenu {
+                name: "develop".into(),
+                kind: git_core::RefKind::LocalBranch,
+                position: iced::Point::new(300.0, 120.0),
+            });
+            snapshot(&app, &format!("ref-menu-branch-{id}"));
+            let _ = app.update(Message::CommitContextMenu {
+                id: "c".into(),
+                position: iced::Point::new(300.0, 120.0),
+            });
+            snapshot(&app, &format!("ref-menu-commit-{id}"));
+        }
+    }
+
     #[test]
     #[ignore = "renders the UI; run with --ignored"]
     fn ui_check_wide_context_menu() {

@@ -690,21 +690,23 @@ fn menu_label<'a>(label: &'a str, look: &'a ItemLook, enabled: bool) -> Element<
             .wrapping(text::Wrapping::None)
             .into();
     }
-    let parts = drawn_parts(&look.parts).map(|part| match part {
-        LabelPart::Text(t) => text(t.trim())
-            .size(MENU_LABEL_SIZE)
-            .wrapping(text::Wrapping::None)
-            .into(),
-        LabelPart::Ref(part) => menu_pill(part, enabled),
-    });
-    Row::with_children(parts)
-        .spacing(MENU_PART_GAP)
-        .align_y(iced::Center)
-        .into()
+    let mut line = Row::new().align_y(iced::Center);
+    for (gap, part) in drawn_parts(&look.parts) {
+        if gap {
+            line = line.push(space::horizontal().width(MENU_PART_GAP));
+        }
+        line = line.push(match part {
+            LabelPart::Text(t) => {
+                Element::from(text(t).size(MENU_LABEL_SIZE).wrapping(text::Wrapping::None))
+            }
+            LabelPart::Ref(part) => menu_pill(part, enabled),
+        });
+    }
+    line.into()
 }
 
 /// A ref pill in a menu label: the graph's pill, a little smaller.
-fn menu_pill(part: &RefPart, enabled: bool) -> Element<'_, Message> {
+fn menu_pill<'a>(part: RefPart, enabled: bool) -> Element<'a, Message> {
     use crate::icons::{tinted, Icon};
     let mut content = row![]
         .spacing(crate::overlay::MENU_PILL_SPACING)
@@ -717,7 +719,7 @@ fn menu_pill(part: &RefPart, enabled: bool) -> Element<'_, Message> {
         ));
     }
     content = content.push(
-        text(&part.name)
+        text(part.name)
             .size(crate::overlay::MENU_PILL_TEXT_SIZE)
             .wrapping(text::Wrapping::None),
     );
