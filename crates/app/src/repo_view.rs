@@ -1027,6 +1027,8 @@ pub struct RepoView {
     pub check_empty: bool,
     /// Branch being dragged onto another one (M4-11).
     pub drag: Option<BranchDrag>,
+    /// Open hover-expand overlay of a row's ref labels (finding #68).
+    pub ref_overflow: Option<crate::ref_overflow::RefOverflow>,
     /// Undo entry of an operation that stopped (conflicts); pushed once it
     /// completes, dropped when it is aborted (M4-12).
     pub pending_history: Option<crate::undo::UndoAction>,
@@ -1364,6 +1366,7 @@ impl RepoView {
             pending_merge: None,
             check_empty: false,
             drag: None,
+            ref_overflow: None,
             pending_history: None,
             stash_conflict: None,
             operation_conflicts: None,

@@ -522,7 +522,7 @@ fn pills_width(labels: &[RefLabel]) -> f32 {
         pill += REMOTE_ICON_SIZE + PILL_SPACING;
     }
     if labels.len() > 1 {
-        pill += PILL_SPACING + text_width(&format!("+{}", labels.len() - 1), MORE_SIZE);
+        pill += PILL_SPACING + text_width(&more_label(labels), MORE_SIZE);
     }
     pill
 }
@@ -725,23 +725,40 @@ pub fn graph_row<'a>(
         repo.selected_commit() == Some(commit.id.as_str()) || repo.multi.contains(&commit.id);
     let refs: Vec<&Reference> = snapshot.refs_at(index).collect();
     let labels = ref_labels(&refs, &snapshot.head, commit);
+    let drag = repo.drag.as_ref();
     let refs_cell: Element<'_, Message> = match &repo.new_branch {
         Some(input) if input.row.as_deref() == Some(commit.id.as_str()) => {
             cell(new_branch_input(input), widths.refs)
         }
-        _ => match snapshot.flow_label(index) {
-            // The tip of a deleted branch in the Git flow layout (M13-04).
-            Some(label) => cell(
-                row![
-                    ref_pills(labels, repo.drag.as_ref(), color),
-                    flow_pill(label, snapshot.flow_tooltip(index).unwrap_or_default())
-                ]
-                .spacing(PILL_SPACING)
-                .align_y(iced::Center),
-                widths.refs,
-            ),
-            None => cell(ref_pills(labels, repo.drag.as_ref(), color), widths.refs),
-        },
+        _ => {
+            let pills = ref_pills(&labels, drag, color, &commit.id);
+            let content = match snapshot.flow_label(index) {
+                // The tip of a deleted branch in the Git flow layout (M13-04).
+                Some(label) => cell(
+                    row![
+                        pills,
+                        flow_pill(label, snapshot.flow_tooltip(index).unwrap_or_default())
+                    ]
+                    .spacing(PILL_SPACING)
+                    .align_y(iced::Center),
+                    widths.refs,
+                ),
+                None => cell(pills, widths.refs),
+            };
+            // Hover-expand of hidden labels (finding #68, ADR-067).
+            match overflow_labels(&labels) {
+                Some(all) => {
+                    let open = repo.ref_overflow.as_ref().filter(|o| o.commit == commit.id);
+                    crate::ui::ref_overflow::ref_overflow(
+                        content,
+                        open.map(|_| overflow_list(all, drag, color)),
+                        &commit.id,
+                        open.is_some_and(|o| o.pinned),
+                    )
+                }
+                None => content,
+            }
+        }
     };
     let head = has_halo(snapshot, row_index);
     let graph = graph_with_avatar(layout_row, row_index, node, dimmed, head, overflow);
@@ -862,17 +879,6 @@ pub struct RefLabel {
     pub checkout: Option<crate::app::CheckoutTarget>,
 }
 
-impl RefLabel {
-    /// Name plus the remotes of a combined pill: "main (origin, upstream)".
-    pub fn description(&self) -> String {
-        if self.remotes.is_empty() {
-            self.text.clone()
-        } else {
-            format!("{} ({})", self.text, self.remotes.join(", "))
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LabelKind {
     /// Local branch, possibly combined with same-named remote branches.
@@ -948,11 +954,13 @@ pub fn ref_labels(refs: &[&Reference], head: &Head, commit: &Commit) -> Vec<RefL
 }
 
 /// First label as pill in lane color id `lane` of its row (finding #64);
-/// the rest collapse into "+N" with a tooltip listing them.
+/// the rest collapse into "+N". Hovering the cell shows them all
+/// ([`overflow_list`]); a click on "+N" pins that list (finding #68).
 fn ref_pills<'a>(
-    labels: Vec<RefLabel>,
+    labels: &[RefLabel],
     drag: Option<&crate::repo_view::BranchDrag>,
     lane: u32,
+    commit: &str,
 ) -> Element<'a, Message> {
     let Some(first) = labels.first() else {
         return text("").into();
@@ -961,19 +969,47 @@ fn ref_pills<'a>(
         .spacing(PILL_SPACING)
         .align_y(iced::Center);
     if labels.len() > 1 {
-        let rest = Column::with_children(
-            labels[1..]
-                .iter()
-                .map(|label| text(label.description()).size(12).into()),
-        )
-        .spacing(2);
-        pills = pills.push(tooltip(
-            muted(format!("+{}", labels.len() - 1)).size(MORE_SIZE),
-            container(rest).padding([4, 8]).style(theme::tooltip),
-            tooltip::Position::Bottom,
-        ));
+        pills = pills.push(
+            iced::widget::mouse_area(muted(more_label(labels)).size(MORE_SIZE))
+                .on_press(Message::RefOverflow(
+                    crate::ref_overflow::OverflowEvent::PinToggled(commit.to_owned()),
+                ))
+                .interaction(mouse::Interaction::Pointer),
+        );
     }
     pills.into()
+}
+
+/// "+N" of a row with `labels`.
+fn more_label(labels: &[RefLabel]) -> String {
+    format!("+{}", labels.len().saturating_sub(1))
+}
+
+/// All labels of a row that shows "+N", `None` for a row with at most one
+/// label (finding #68): those have no overlay.
+pub fn overflow_labels(labels: &[RefLabel]) -> Option<&[RefLabel]> {
+    (labels.len() > 1).then_some(labels)
+}
+
+/// Content of the hover-expand overlay (finding #68, ADR-067): every
+/// label of the row as a full pill (first one included, same order),
+/// one below the other, scrolling past
+/// [`crate::ui::ref_overflow::MAX_HEIGHT`].
+fn overflow_list<'a>(
+    labels: &[RefLabel],
+    drag: Option<&crate::repo_view::BranchDrag>,
+    lane: u32,
+) -> Element<'a, Message> {
+    let pills = Column::with_children(labels.iter().map(|label| pill(label, drag, lane)))
+        .spacing(PILL_SPACING);
+    // The thin scrollbar floats over the right padding.
+    container(
+        scrollable(container(pills).padding(6)).direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().width(4).scroller_width(4),
+        )),
+    )
+    .style(theme::menu)
+    .into()
 }
 
 fn pill<'a>(
@@ -1563,10 +1599,41 @@ mod tests {
         let labels = ref_labels(&refs, &on_branch(), &commit());
         assert_eq!(texts(&labels), ["main", "feature", "origin/other", "v1.0"]);
         assert_eq!(labels[0].remotes, ["origin", "upstream"]);
-        assert_eq!(labels[0].description(), "main (origin, upstream)");
-        assert_eq!(labels[1].description(), "feature");
+        assert!(labels[1].remotes.is_empty());
         assert!(labels[0].head);
         assert_eq!(labels[3].kind, LabelKind::Tag);
+    }
+
+    /// Finding #68: a row with three labels expands to all three (first
+    /// one included, same order); a row with one label has no "+N" and
+    /// no overlay.
+    #[test]
+    fn hidden_labels_expand() {
+        let refs = [
+            reference("develop", RefKind::LocalBranch, false),
+            reference("origin/claude/magical", RefKind::RemoteBranch, false),
+            reference("v1.0", RefKind::Tag, false),
+        ];
+        let refs: Vec<&Reference> = refs.iter().collect();
+        let labels = ref_labels(&refs, &on_branch(), &commit());
+        let all = overflow_labels(&labels).expect("three labels expand");
+        assert_eq!(texts(all), ["develop", "origin/claude/magical", "v1.0"]);
+        assert_eq!(more_label(&labels), "+2");
+        // The remote keeps its own checkout target in the list.
+        assert_eq!(
+            all[1].checkout,
+            Some(crate::app::CheckoutTarget::Remote(
+                "origin/claude/magical".into()
+            ))
+        );
+
+        let one = ref_labels(&refs[..1], &on_branch(), &commit());
+        assert!(overflow_labels(&one).is_none());
+        // The cell width has no "+N" either.
+        let mut two = one.clone();
+        two.extend(ref_labels(&refs[2..], &on_branch(), &commit()));
+        assert!(pills_width(&one) < pills_width(&two));
+        assert!(overflow_labels(&[]).is_none());
     }
 
     #[test]

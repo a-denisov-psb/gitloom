@@ -5135,45 +5135,7 @@ mod tests {
     /// feature branch, main with a tag and a remote, a stash and the WIP
     /// row; HEAD at `head`; fictional authors with emails.
     fn head_app(head: HeadAt) -> App {
-        use crate::app::tests::{loaded, with_test_identity};
-        use git_core::{Commit, Head, Log, RefKind, Reference, WorkingTree};
-        use std::sync::Arc;
-
-        let (mut app, _) = App::new(Vec::new(), None);
-        let _ = app.update(loaded(crate::session::Session::default()));
-        let ana = ("Ana Lyst", "ana@example.com");
-        let bo = ("Bo Dev", "bo@example.com");
-        let cy = ("Cy Kim", "cy@example.com");
-        type Author<'a> = (&'a str, &'a str);
-        let history: [(&str, &[&str], &str, Author<'_>); 7] = [
-            (
-                "h",
-                &["d2", "l2"],
-                "Merge branch 'feature/login' into develop",
-                ana,
-            ),
-            ("l2", &["l1"], "Validate the login form", bo),
-            ("d2", &["d1"], "Update the changelog", cy),
-            ("l1", &["d1"], "Add the login form", bo),
-            ("t1", &["d1"], "Try a new chart", cy),
-            ("d1", &["m1"], "Start develop", ana),
-            ("m1", &[], "Initial commit", ana),
-        ];
-        let commits = history
-            .iter()
-            .enumerate()
-            .map(|(i, (id, parents, summary, author))| Commit {
-                id: (*id).into(),
-                parents: parents.iter().map(|p| (*p).into()).collect(),
-                summary: (*summary).into(),
-                body: String::new(),
-                author: author.0.into(),
-                email: author.1.into(),
-                author_time: 1_767_000_000 - 3_600 * i as i64,
-                commit_time: 1_767_000_000 - 3_600 * i as i64,
-                committer: String::new(),
-            })
-            .collect();
+        use git_core::{Head, RefKind, Reference};
         let reference = |name: &str, kind, target: &str, is_head| Reference {
             name: name.into(),
             kind,
@@ -5218,12 +5180,57 @@ mod tests {
             reference("origin/main", RefKind::RemoteBranch, "m1", false),
             reference("v1.0.0", RefKind::Tag, "m1", false),
         ];
+        history_app(head_ref, refs)
+    }
+
+    /// A tab with a small Git flow history (commits `h`, `l2`, `d2`, `l1`,
+    /// `t1`, `d1`, `m1`, a stash on `d2`), `head` and `refs`.
+    fn history_app(head: git_core::Head, refs: Vec<git_core::Reference>) -> App {
+        use crate::app::tests::{loaded, with_test_identity};
+        use git_core::{Commit, Log, WorkingTree};
+        use std::sync::Arc;
+
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(crate::session::Session::default()));
+        let ana = ("Ana Lyst", "ana@example.com");
+        let bo = ("Bo Dev", "bo@example.com");
+        let cy = ("Cy Kim", "cy@example.com");
+        type Author<'a> = (&'a str, &'a str);
+        let history: [(&str, &[&str], &str, Author<'_>); 7] = [
+            (
+                "h",
+                &["d2", "l2"],
+                "Merge branch 'feature/login' into develop",
+                ana,
+            ),
+            ("l2", &["l1"], "Validate the login form", bo),
+            ("d2", &["d1"], "Update the changelog", cy),
+            ("l1", &["d1"], "Add the login form", bo),
+            ("t1", &["d1"], "Try a new chart", cy),
+            ("d1", &["m1"], "Start develop", ana),
+            ("m1", &[], "Initial commit", ana),
+        ];
+        let commits = history
+            .iter()
+            .enumerate()
+            .map(|(i, (id, parents, summary, author))| Commit {
+                id: (*id).into(),
+                parents: parents.iter().map(|p| (*p).into()).collect(),
+                summary: (*summary).into(),
+                body: String::new(),
+                author: author.0.into(),
+                email: author.1.into(),
+                author_time: 1_767_000_000 - 3_600 * i as i64,
+                commit_time: 1_767_000_000 - 3_600 * i as i64,
+                committer: String::new(),
+            })
+            .collect();
         let snapshot = crate::snapshot::RepoSnapshot::build(
             Log {
                 commits,
                 truncated: false,
             },
-            head_ref,
+            head,
             refs,
             vec![git_core::Stash {
                 index: 0,
@@ -5265,6 +5272,377 @@ mod tests {
             let _ = app
                 .avatars
                 .finished(&hash, Ok(crate::avatars::Cached::Image(icon.clone())));
+        }
+    }
+
+    /// Remote branch of the maintainer's screenshot (finding #68).
+    const HIDDEN_REMOTE: &str = "origin/claude/magical-johnson-8m1sl1";
+
+    /// [`history_app`] with `develop`, [`HIDDEN_REMOTE`] and the tag
+    /// `v2.0` on `h` (one pill and "+2"), the checked-out `main` on `m1`,
+    /// a remote branch alone on `d2` and `extra` more branches on `h`.
+    fn overflow_app(extra: usize) -> App {
+        overflow_app_with(true, extra, "feature/extra-label")
+    }
+
+    /// [`overflow_app`] with or without the tag, extra branches named
+    /// `<prefix>-NN`.
+    fn overflow_app_with(tag: bool, extra: usize, prefix: &str) -> App {
+        use git_core::{Head, RefKind, Reference};
+        let reference = |name: &str, kind, target: &str, is_head| Reference {
+            name: name.into(),
+            kind,
+            target: target.into(),
+            is_head,
+            upstream: None,
+            ahead_behind: None,
+        };
+        let mut refs = vec![
+            reference("develop", RefKind::LocalBranch, "h", false),
+            reference(HIDDEN_REMOTE, RefKind::RemoteBranch, "h", false),
+            reference("main", RefKind::LocalBranch, "m1", true),
+            reference("origin/main", RefKind::RemoteBranch, "m1", false),
+            reference("origin/hotfix", RefKind::RemoteBranch, "d2", false),
+        ];
+        if tag {
+            refs.push(reference("v2.0", RefKind::Tag, "h", false));
+        }
+        for i in 0..extra {
+            refs.push(reference(
+                &format!("{prefix}-{i:02}"),
+                RefKind::LocalBranch,
+                "h",
+                false,
+            ));
+        }
+        history_app(
+            Head::Branch {
+                name: "main".into(),
+                target: "m1".into(),
+            },
+            refs,
+        )
+    }
+
+    fn overflow_event(messages: &[Message]) -> Vec<crate::ref_overflow::OverflowEvent> {
+        messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::RefOverflow(event) => Some(event.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Messages of `events` with the pointer at `at` first.
+    fn events_at(app: &App, at: iced::Point, events: Vec<iced::Event>) -> Vec<Message> {
+        let mut sim = simulator(app);
+        sim.point_at(at);
+        let mut all = vec![iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+            position: at,
+        })];
+        all.extend(events);
+        let _ = sim.simulate(all);
+        sim.into_messages().collect()
+    }
+
+    fn bounds_of(app: &App, label: &str) -> iced::Rectangle {
+        let mut sim = simulator(app);
+        let found = sim
+            .find(label)
+            .unwrap_or_else(|e| panic!("{label} not shown: {e}"));
+        iced_test::selector::Bounded::bounds(&found)
+    }
+
+    fn double_click() -> Vec<iced::Event> {
+        use iced::mouse::{Button, Event as Mouse};
+        use iced::Event;
+        vec![
+            Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+            Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+            Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+            Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+        ]
+    }
+
+    fn right_click() -> Vec<iced::Event> {
+        use iced::mouse::{Button, Event as Mouse};
+        use iced::Event;
+        vec![
+            Event::Mouse(Mouse::ButtonPressed(Button::Right)),
+            Event::Mouse(Mouse::ButtonReleased(Button::Right)),
+        ]
+    }
+
+    /// Finding #68 (ADR-067): hovering the Branch/Tag cell of a row with
+    /// several labels opens the overlay with all of them as full pills;
+    /// double click, right click on an entry act on that entry's ref; it
+    /// stays open from the cell into the overlay and closes outside; a
+    /// click on "+N" pins it until a click elsewhere. Layout only, so part
+    /// of every test run.
+    #[test]
+    fn hidden_refs_expand_and_act_on_their_ref() {
+        use crate::ref_overflow::OverflowEvent;
+        use iced::mouse::{Button, Event as Mouse};
+        use iced::{Event, Point};
+
+        let mut app = overflow_app(0);
+        // Closed: one pill and "+2"; the hidden labels are not shown.
+        let more = bounds_of(&app, "+2");
+        assert!(simulator(&app).find(HIDDEN_REMOTE).is_err());
+        let hover = OverflowEvent::Hover {
+            commit: "h".into(),
+            inside: true,
+        };
+        assert_eq!(
+            overflow_event(&events_at(&app, more.center(), Vec::new())),
+            std::slice::from_ref(&hover)
+        );
+        // Rows with one label have no overlay.
+        let single = bounds_of(&app, "origin/hotfix");
+        assert!(overflow_event(&events_at(&app, single.center(), Vec::new())).is_empty());
+
+        let _ = app.update(Message::RefOverflow(hover));
+        let remote = bounds_of(&app, HIDDEN_REMOTE);
+        let tag = bounds_of(&app, "v2.0");
+        // Below the cell, one pill below the other, first one included.
+        assert!(remote.y >= more.y + more.height && tag.y > remote.y);
+        let mut sim = simulator(&app);
+        assert!(sim.find("develop").is_ok());
+
+        // Double click checks the remote out like its normal pill.
+        let checkouts = |messages: Vec<Message>| -> Vec<crate::app::CheckoutTarget> {
+            messages
+                .into_iter()
+                .filter_map(|m| match m {
+                    Message::Checkout(target) => Some(target),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            checkouts(events_at(&app, remote.center(), double_click())),
+            [crate::app::CheckoutTarget::Remote(HIDDEN_REMOTE.into())]
+        );
+        // The normal pill (the overlay lies over its row: closed app).
+        assert_eq!(
+            checkouts(events_at(&overflow_app(0), single.center(), double_click())),
+            [crate::app::CheckoutTarget::Remote("origin/hotfix".into())]
+        );
+        // Right click opens the menu of exactly that ref, not the first one.
+        let menus = |messages: Vec<Message>| -> Vec<(String, git_core::RefKind)> {
+            messages
+                .into_iter()
+                .filter_map(|m| match m {
+                    Message::BranchContextMenu { name, kind, .. } => Some((name, kind)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            menus(events_at(&app, remote.center(), right_click())),
+            [(HIDDEN_REMOTE.to_owned(), git_core::RefKind::RemoteBranch)]
+        );
+        assert_eq!(
+            menus(events_at(&app, tag.center(), right_click())),
+            [("v2.0".to_owned(), git_core::RefKind::Tag)]
+        );
+        // A click in the overlay does not select the row below it.
+        let clicked = events_at(
+            &app,
+            tag.center(),
+            vec![
+                Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+                Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+            ],
+        );
+        assert!(!clicked
+            .iter()
+            .any(|m| matches!(m, Message::CommitSelected(_))));
+
+        // From the cell into the overlay it stays open; outside it closes.
+        let gap = Point::new(more.center_x(), remote.y + 1.0);
+        // (The simulator takes the pointer position from `point_at`.)
+        let moves = |to: Point| events_at(&app, to, Vec::new());
+        assert!(!overflow_event(&moves(gap))
+            .iter()
+            .any(|e| matches!(e, OverflowEvent::Hover { inside: false, .. })));
+        let away = Point::new(SIZE.0 - 100.0, SIZE.1 - 60.0);
+        assert!(
+            overflow_event(&moves(away)).contains(&OverflowEvent::Hover {
+                commit: "h".into(),
+                inside: false,
+            })
+        );
+
+        // "+N" pins (without selecting the row); then a click elsewhere
+        // closes it and moving away does not.
+        let mut closed = overflow_app(0);
+        let pin = events_at(
+            &closed,
+            more.center(),
+            vec![
+                Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+                Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+            ],
+        );
+        assert!(overflow_event(&pin).contains(&OverflowEvent::PinToggled("h".into())));
+        assert!(!pin.iter().any(|m| matches!(m, Message::CommitSelected(_))));
+        for message in pin {
+            let _ = closed.update(message);
+        }
+        let pinned = closed.tabs[0].view().unwrap().ref_overflow.clone();
+        assert_eq!(
+            pinned,
+            Some(crate::ref_overflow::RefOverflow {
+                commit: "h".into(),
+                pinned: true
+            })
+        );
+        let away_events = events_at(
+            &closed,
+            away,
+            vec![Event::Mouse(Mouse::ButtonPressed(Button::Left))],
+        );
+        let away_events = overflow_event(&away_events);
+        assert!(away_events.contains(&OverflowEvent::ClickedOutside));
+        assert!(!away_events
+            .iter()
+            .any(|e| matches!(e, OverflowEvent::Hover { inside: false, .. })));
+    }
+
+    /// Finding #68: Esc, scrolling the graph, selecting another row, a
+    /// context menu and a branch drag close the overlay.
+    #[test]
+    fn hidden_refs_overlay_closes() {
+        use crate::ref_overflow::{OverflowEvent, RefOverflow};
+        let open = |pinned: bool| {
+            let mut app = overflow_app(0);
+            let _ = app.update(Message::RefOverflow(OverflowEvent::PinToggled("h".into())));
+            if !pinned {
+                let _ = app.update(Message::RefOverflow(OverflowEvent::PinToggled("h".into())));
+            }
+            assert_eq!(
+                app.tabs[0].view().unwrap().ref_overflow,
+                Some(RefOverflow {
+                    commit: "h".into(),
+                    pinned
+                })
+            );
+            app
+        };
+        let state = |app: &App| app.tabs[0].view().unwrap().ref_overflow.clone();
+        for pinned in [false, true] {
+            let mut app = open(pinned);
+            let _ = app.update(Message::Shortcut(crate::shortcuts::Shortcut::Close));
+            assert_eq!(state(&app), None, "Esc");
+
+            let mut app = open(pinned);
+            let _ = app.update(Message::GraphScrolled {
+                offset: 30.0,
+                height: 400.0,
+            });
+            assert_eq!(state(&app), None, "scroll");
+
+            let mut app = open(pinned);
+            let _ = app.update(Message::CommitSelected("d2".into()));
+            assert_eq!(state(&app), None, "row change");
+            // Selecting the open row itself keeps it.
+            let mut app = open(pinned);
+            let _ = app.update(Message::CommitSelected("h".into()));
+            assert!(state(&app).is_some(), "same row");
+
+            let mut app = open(pinned);
+            let _ = app.update(Message::BranchContextMenu {
+                name: HIDDEN_REMOTE.into(),
+                kind: git_core::RefKind::RemoteBranch,
+                position: iced::Point::ORIGIN,
+            });
+            assert!(app.context_menu.is_some());
+            assert_eq!(state(&app), None, "context menu");
+
+            let mut app = open(pinned);
+            let _ = app.update(Message::BranchDragStart {
+                name: "develop".into(),
+                kind: git_core::RefKind::LocalBranch,
+            });
+            assert_eq!(state(&app), None, "drag");
+        }
+    }
+
+    /// Findings #67 and #68 (planning update 29, ADR-067) in Dusk and
+    /// Light: the menus of a local branch, a remote branch, a tag and the
+    /// checked-out branch with the navigation group first; a row with two
+    /// refs before and after the overlay opened (hovered and pinned); an
+    /// overlay with many labels (scrolling); an overlay at the right window
+    /// edge. Writes `target/ui-snapshots/ref-menus/` (not committed).
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ref_menu_and_overflow_screenshots() {
+        use crate::ref_overflow::OverflowEvent;
+        let dir = snapshot_dir().join("ref-menus");
+        let _ = std::fs::remove_dir_all(&dir);
+        let window = (1280.0, 560.0);
+        for id in ["dusk", "light"] {
+            let theme = crate::settings::ThemeChoice::theme(id);
+            let shot = |app: &mut App, case: &str, window: (f32, f32), cursor| {
+                app.settings.appearance.theme = theme.clone();
+                render_png(
+                    app,
+                    &dir.join(format!("{id}-{case}.png")),
+                    2.0,
+                    window,
+                    cursor,
+                );
+            };
+            let menus = [
+                ("menu-local", "develop", git_core::RefKind::LocalBranch),
+                (
+                    "menu-remote",
+                    "origin/main",
+                    git_core::RefKind::RemoteBranch,
+                ),
+                ("menu-tag", "v2.0", git_core::RefKind::Tag),
+                ("menu-checked-out", "main", git_core::RefKind::LocalBranch),
+            ];
+            for (case, name, kind) in menus {
+                let mut app = overflow_app(0);
+                let _ = app.update(Message::BranchContextMenu {
+                    name: name.into(),
+                    kind,
+                    position: iced::Point::new(420.0, 60.0),
+                });
+                shot(&mut app, case, window, None);
+            }
+            // Two refs on one row: closed (pointer on the row), hovered,
+            // pinned, and the remote entry's menu from the overlay.
+            let mut two = overflow_app_with(false, 0, "");
+            let more = bounds_of(&two, "+1");
+            shot(&mut two, "two-refs-closed", window, Some(more.center()));
+            let _ = two.update(Message::RefOverflow(OverflowEvent::Hover {
+                commit: "h".into(),
+                inside: true,
+            }));
+            let remote = bounds_of(&two, HIDDEN_REMOTE);
+            shot(&mut two, "two-refs-open", window, Some(remote.center()));
+            let mut pinned = overflow_app_with(false, 0, "");
+            let _ = pinned.update(Message::RefOverflow(OverflowEvent::PinToggled("h".into())));
+            shot(&mut pinned, "two-refs-pinned", window, None);
+            let _ = two.update(Message::BranchContextMenu {
+                name: HIDDEN_REMOTE.into(),
+                kind: git_core::RefKind::RemoteBranch,
+                position: remote.center(),
+            });
+            shot(&mut two, "two-refs-remote-menu", window, None);
+            // Many labels: limited height, scrolls.
+            let mut many = overflow_app(24);
+            let _ = many.update(Message::RefOverflow(OverflowEvent::PinToggled("h".into())));
+            shot(&mut many, "many-labels", window, None);
+            // A narrow window: the wide overlay stops at the right edge.
+            let mut edge =
+                overflow_app_with(true, 2, "feature/a-very-long-branch-name-for-the-edge");
+            let _ = edge.update(Message::RefOverflow(OverflowEvent::PinToggled("h".into())));
+            shot(&mut edge, "right-edge", (760.0, 560.0), None);
         }
     }
 

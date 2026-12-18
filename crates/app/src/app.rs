@@ -540,6 +540,8 @@ pub enum Message {
     },
     /// Left button released anywhere: a drag not dropped on a branch ends.
     BranchDragEnd,
+    /// Hover-expand of a graph row's ref labels (finding #68, ADR-067).
+    RefOverflow(crate::ref_overflow::OverflowEvent),
     /// Cherry-pick the commits in this order (oldest first) onto HEAD.
     CherryPick(Vec<String>),
     /// "Revert commit": a merge commit asks for the parent first.
@@ -3900,6 +3902,9 @@ impl App {
         std::mem::take(&mut self.about)
             || self.modal.take().is_some()
             || self.context_menu.take().is_some()
+            || self
+                .active_view_mut()
+                .is_some_and(|v| v.ref_overflow.take().is_some())
             || self.shortcut_list.take().is_some()
             || self.form.take().is_some()
             || self.message_dialog.take().is_some()
@@ -5305,7 +5310,12 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let selected = self
+            .active_tab()
+            .and_then(Tab::view)
+            .map(|v| v.selection.clone());
         let task = self.handle(message);
+        self.sync_ref_overflow(selected);
         self.sync_theme_preview();
         // Keep each tab's reason for disabled write actions current.
         let block = self.write_block();
@@ -5332,6 +5342,31 @@ impl App {
             timer,
             avatars,
         ])
+    }
+
+    /// Closes the hover-expand overlay of ref labels (finding #68) when a
+    /// context menu opened, a branch drag started, another row was selected
+    /// (`selected`: the selection before the message) or its tab is not
+    /// the active one.
+    fn sync_ref_overflow(&mut self, selected: Option<Option<Selection>>) {
+        let menu = self.context_menu.is_some();
+        let active = self.active;
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            let Some(view) = tab.view_mut() else {
+                continue;
+            };
+            if view.ref_overflow.is_none() {
+                continue;
+            }
+            if i != active || menu || view.drag.is_some() {
+                view.ref_overflow = None;
+            } else if selected.as_ref() != Some(&view.selection) {
+                view.ref_overflow = crate::ref_overflow::after_selection(
+                    view.ref_overflow.take(),
+                    view.selected_commit(),
+                );
+            }
+        }
     }
 
     /// Asks for the avatars of the authors on screen: visible graph rows,
@@ -11634,7 +11669,17 @@ impl App {
             }
             Message::GraphScrolled { offset, height } => {
                 if let Some(view) = self.active_view_mut() {
+                    // Scrolling closes the hover-expand overlay (finding #68).
+                    if offset != view.scroll.offset {
+                        view.ref_overflow = None;
+                    }
                     view.scroll = crate::repo_view::Scroll { offset, height };
+                }
+            }
+            Message::RefOverflow(event) => {
+                if let Some(view) = self.active_view_mut() {
+                    view.ref_overflow =
+                        crate::ref_overflow::apply(view.ref_overflow.take(), event);
                 }
             }
             Message::GraphWheel(delta) => {

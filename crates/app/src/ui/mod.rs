@@ -29,6 +29,7 @@ pub use graph::{optimal_column_width, MIN_GRAPH_WIDTH};
 pub(crate) mod overlays;
 pub(crate) mod panel;
 mod rebase;
+pub(crate) mod ref_overflow;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod start;
