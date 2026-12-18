@@ -2839,6 +2839,7 @@ mod tests {
                 enabled: true,
                 message: Box::new(Message::DismissNotice),
                 hint: None,
+                look: Default::default(),
             }])
             .collect();
         let menu = ContextMenu::new(iced::Point::new(40.0, 60.0), entries);
@@ -2883,6 +2884,221 @@ mod tests {
                 "{label:?} ends at {} but the menu at {right}",
                 bounds.x + bounds.width
             );
+        }
+    }
+
+    /// Finding #64: the menu width counts pills (text, padding, frame,
+    /// check and cloud icons) and the icon column; too long rich labels
+    /// end in "…" with the full text as tooltip, and pills never wrap.
+    #[test]
+    fn rich_menu_labels_fit_with_pills_and_icons() {
+        use crate::icons::Icon;
+        use crate::overlay::{
+            menu_width, pill_width, text_width, ContextMenu, LabelPart, MenuEntry, PillKind,
+            PillLook, RefPart, MENU_ICON_GAP, MENU_ICON_SIZE, MENU_LABEL_SIZE, MENU_MAX_WIDTH,
+            MENU_PART_GAP,
+        };
+        let mut app = ready_app(&["c"]);
+        drop(simulator(&app));
+        let pill = |name: &str, kind, look| {
+            LabelPart::Ref(RefPart {
+                name: name.into(),
+                kind,
+                look,
+            })
+        };
+        let head = PillLook {
+            lane: Some(1),
+            head: true,
+            remote: true,
+        };
+        let source = pill(
+            "origin/feature/sidebar-tree-with-folders",
+            PillKind::Remote,
+            PillLook::default(),
+        );
+        let merge = MenuEntry::item("", Message::DismissNotice).with_parts(vec![
+            LabelPart::text("Merge "),
+            source.clone(),
+            LabelPart::text(" into "),
+            pill("develop", PillKind::Local, head),
+        ]);
+        // The drawn width: trimmed texts, pills, gaps between the parts.
+        let pills: f32 = [&source, &pill("develop", PillKind::Local, head)]
+            .iter()
+            .map(|p| match p {
+                LabelPart::Ref(r) => pill_width(r),
+                LabelPart::Text(_) => 0.0,
+            })
+            .sum();
+        let label = text_width("Merge", MENU_LABEL_SIZE)
+            + text_width("into", MENU_LABEL_SIZE)
+            + pills
+            + 3.0 * MENU_PART_GAP;
+        let plain = vec![
+            merge.clone(),
+            MenuEntry::item("Copy SHA", Message::DismissNotice),
+        ];
+        let without = menu_width(&plain);
+        assert!(without >= label, "{without} < {label}");
+        assert!(
+            pill_width(&RefPart {
+                name: "develop".into(),
+                kind: PillKind::Local,
+                look: head
+            }) > text_width("develop", crate::overlay::MENU_PILL_TEXT_SIZE) + 20.0,
+            "check and cloud icons counted"
+        );
+        let with_icon = vec![merge.clone().with_icon(Icon::Merge), plain[1].clone()];
+        assert_eq!(
+            menu_width(&with_icon) - without,
+            (MENU_ICON_SIZE + MENU_ICON_GAP).ceil()
+        );
+        let menu = ContextMenu::new(iced::Point::new(40.0, 60.0), with_icon);
+        assert!((0..menu.entries.len()).all(|i| menu.item_fits(i)));
+        assert_eq!(
+            menu.entries[0].label(),
+            Some("Merge origin/feature/sidebar-tree-with-folders into develop"),
+            "fits, unchanged"
+        );
+
+        // Too long: shortened with "…", the full text as tooltip.
+        let long = "feature/a-very-long-branch-name-that-does-not-fit-into-any-menu";
+        let long_entry = MenuEntry::item("", Message::DismissNotice)
+            .with_parts(vec![
+                LabelPart::text("Rebase "),
+                pill(long, PillKind::Local, head),
+                LabelPart::text(" onto "),
+                pill(long, PillKind::Remote, PillLook::default()),
+            ])
+            .with_icon(Icon::Rebase);
+        let full = long_entry.label().unwrap_or_default().to_owned();
+        let menu = ContextMenu::new(iced::Point::new(40.0, 60.0), vec![long_entry]);
+        assert_eq!(menu.width, MENU_MAX_WIDTH);
+        assert!(menu.item_fits(0));
+        let MenuEntry::Item {
+            label, hint, look, ..
+        } = &menu.entries[0]
+        else {
+            panic!("item");
+        };
+        assert!(label.ends_with('…'), "{label}");
+        assert_eq!(hint.as_deref(), Some(full.as_str()));
+        assert!(label.starts_with("Rebase feature/a-very-long"), "{label}");
+        assert!(
+            matches!(look.parts.last(), Some(LabelPart::Ref(r)) if r.name.ends_with('…'))
+                || matches!(look.parts.last(), Some(LabelPart::Text(t)) if t.ends_with('…')),
+            "{:?}",
+            look.parts
+        );
+
+        // Drawn: pill texts are not cut off and end before the icon column.
+        app.context_menu = Some(ContextMenu::new(
+            iced::Point::new(40.0, 60.0),
+            vec![
+                merge.with_icon(Icon::Merge),
+                MenuEntry::item("Copy SHA", Message::DismissNotice),
+            ],
+        ));
+        let right = 40.0 + app.context_menu.as_ref().map_or(0.0, |m| m.width);
+        let mut sim = simulator(&app);
+        for (text, size) in [
+            (
+                "origin/feature/sidebar-tree-with-folders",
+                crate::overlay::MENU_PILL_TEXT_SIZE,
+            ),
+            ("develop", crate::overlay::MENU_PILL_TEXT_SIZE),
+            ("Merge", MENU_LABEL_SIZE),
+        ] {
+            let found = sim.find(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            let bounds = iced_test::selector::Bounded::bounds(&found);
+            let needed = text_width(text, size);
+            assert!(needed <= bounds.width + 0.5, "{text:?} cut off");
+            assert!(
+                bounds.x + bounds.width <= right - 4.0 - MENU_ICON_SIZE - MENU_ICON_GAP,
+                "{text:?} reaches into the icon column"
+            );
+        }
+    }
+
+    /// Finding #64: a branch menu with pills and icons opened at the
+    /// bottom right corner stays inside the window at zoom 100, 125 and
+    /// 150 %; every item fits the menu and the labels end before the icon
+    /// column.
+    #[test]
+    fn ref_menu_with_pills_stays_inside_the_window_at_every_zoom() {
+        use crate::overlay::{MENU_ICON_GAP, MENU_ICON_SIZE};
+        let mut app = crate::app::tests::flow_app();
+        drop(simulator(&app));
+        let _ = app.update(Message::WindowResized(iced::Size::new(SIZE.0, SIZE.1)));
+        for percent in [100_u32, 125, 150] {
+            let _ = app.update(Message::ZoomTo(percent));
+            let window = app.window_size();
+            let _ = app.update(Message::BranchContextMenu {
+                name: "feature/ui/toolbar".into(),
+                kind: git_core::RefKind::LocalBranch,
+                position: iced::Point::new(window.width - 5.0, window.height - 5.0),
+            });
+            let menu = app.context_menu.as_ref().expect("menu");
+            assert!(
+                menu.entries
+                    .iter()
+                    .any(|e| e.look().is_some_and(|l| !l.parts.is_empty())),
+                "pills"
+            );
+            assert!(
+                (0..menu.entries.len()).all(|i| menu.item_fits(i)),
+                "{percent} %"
+            );
+            let origin = menu.origin(window);
+            assert!(
+                origin.x >= 0.0 && origin.y >= 0.0,
+                "{percent} %: {origin:?}"
+            );
+            assert!(origin.x + menu.width <= window.width, "{percent} %: right");
+            assert!(
+                origin.y + menu.height() <= window.height || origin.y == 0.0,
+                "{percent} %: bottom"
+            );
+            let label_end = origin.x + menu.width - 4.0 - MENU_ICON_SIZE - MENU_ICON_GAP;
+            let mut sim = iced_test::Simulator::with_size(
+                settings(),
+                (window.width, window.height),
+                app.view(),
+            );
+            for text in ["Merge", "Rename", "Copy branch name"] {
+                let found = sim.find(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+                let bounds = iced_test::selector::Bounded::bounds(&found);
+                assert!(bounds.x >= origin.x, "{percent} %: {text} left of the menu");
+                assert!(
+                    bounds.x + bounds.width <= label_end,
+                    "{percent} %: {text} reaches into the icon column"
+                );
+            }
+            drop(sim);
+            app.context_menu = None;
+        }
+    }
+
+    /// Finding #64: branch and commit menus with pills, icons and the
+    /// danger tone in Dusk and Light.
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ui_check_ref_menus() {
+        for id in ["dusk", "light"] {
+            let mut app = crate::app::tests::flow_app();
+            app.settings.appearance.theme = crate::settings::ThemeChoice::theme(id);
+            let _ = app.update(Message::BranchContextMenu {
+                name: "develop".into(),
+                kind: git_core::RefKind::LocalBranch,
+                position: iced::Point::new(300.0, 120.0),
+            });
+            snapshot(&app, &format!("ref-menu-branch-{id}"));
+            let _ = app.update(Message::CommitContextMenu {
+                id: "c".into(),
+                position: iced::Point::new(300.0, 120.0),
+            });
+            snapshot(&app, &format!("ref-menu-commit-{id}"));
         }
     }
 

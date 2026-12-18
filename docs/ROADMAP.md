@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7z); 1.0.0 is released from `develop` when the maintainer asks.
+**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7za); 1.0.0 is released from `develop` when the maintainer asks.
 
 Single release line (ADR-042): everything from M7 on ships with **1.0.0**. Milestones end without a release; Claude Code continues with the next planned milestone. 1.0.0 (M6-15) is released from `develop` after M20 and the maintainer's full run of `docs/RELEASE-CHECKLIST.md`, only when the maintainer asks.
 
@@ -154,6 +154,8 @@ Files of a commit and entries of the file history open in the external editor in
 Preferences → External tools has no hard-coded editor and tool presets any more: the user builds a list of tools (name plus commands for opening, diffing and merging) and picks one entry for each purpose, and a fresh installation has exactly one entry, VS Code, which can be edited, deleted and restored. Details: [`milestones/M20-tool-list.md`](milestones/M20-tool-list.md).
 
 Finding #58 (planning update 19, branch `fix/edit-exclusive-commits`, on `develop`): message and author of a commit can only be changed when no other local branch and no tag contains it (`EditBlock::SharedWith`, ADR-051 amendment); the notes "<ref> keeps the old commit" are gone; a stash whose base commit is no longer in the history is drawn without a line. Checklist 7u.
+
+Finding #64 (planning update 25, branch `feature/context-menu-look`, on `develop`): ref names in context menu labels are pills in their lane color, and the graph pills use the lane color too (fallback: the kind's color; tags stay yellow). Main and dangerous actions have a Lucide icon on the right (`MenuEntry` icon and tone, rich label with a plain-text accessor), reset/delete/drop stash/discard use the danger color; file, submodule, header and column menus are unchanged. ADR-064, checklist 7za.
 
 Finding #62 (planning update 23, branch `feature/toolbar-file-manager`, on `develop`): the toolbar has a "Folder" button between Editor and the gear (`ToolbarAction::FileManager`, icon `FolderOpen`) that sends `Message::OpenFileManager` like Alt+O; tooltip "Open this repository in the file manager (Alt+O)" from the action registry; always enabled while a repository tab is open, also during operations and write blocks (it only reads), disabled only with a reason from `action_block(OpenFileManager)`; follows "Show toolbar labels" and the compact mode. It fits at the narrowest labelled width (1 100) and, compact, at the window minimum, with and without the Editor button (layout test), so the compact threshold is unchanged. Intentional deviation in UX-PARITY. Checklist 7y.
 

@@ -742,18 +742,66 @@ pub fn time_marker(theme: &Theme) -> container::Style {
     }
 }
 
-/// Ref pill (branch or tag label): outline in the kind's color.
-pub fn ref_pill(kind: RefKind, is_head: bool) -> impl Fn(&Theme) -> container::Style {
+/// Highest fill alpha of a ref pill (finding #64).
+pub const PILL_FILL_ALPHA: f32 = 0.25;
+
+/// Frame color of a ref pill (finding #64, ADR-064): tags are always the
+/// warning color; branches take the color of lane color id `lane` (the
+/// row of their commit), or without one (hidden, not loaded) the color of
+/// their kind: local branches `lanes[5]`, the checked-out one the accent,
+/// remote branches muted.
+pub fn ref_pill_color(p: &ThemePalette, kind: RefKind, is_head: bool, lane: Option<u32>) -> Color {
+    match (kind, lane) {
+        (RefKind::Tag, _) => p.warning,
+        (_, Some(lane)) => lane_color(p, lane),
+        (RefKind::LocalBranch, None) if is_head => p.accent,
+        (RefKind::LocalBranch, None) => p.lanes[5],
+        (RefKind::RemoteBranch, None) => p.text_muted,
+    }
+}
+
+/// Backgrounds a pill rests on: the graph and the menu (panel). Hovered
+/// and highlighted rows are left out: in Dusk the text alone is close to
+/// 4.5:1 there, so no fill at all would remain.
+fn pill_backgrounds(p: &ThemePalette) -> [Color; 2] {
+    [p.bg_graph, p.bg_panel]
+}
+
+/// Fill alpha of a pill in `color` for `p`: [`PILL_FILL_ALPHA`], lowered in
+/// steps of 1 % where the text would drop below 4.5:1 on the fill over one
+/// of the pill's backgrounds (light lane colors under light text). At 0 %
+/// the text is on the plain background, which every theme keeps at 4.5:1.
+pub fn pill_fill_alpha(p: &ThemePalette, color: Color) -> f32 {
+    let readable = |alpha: f32| {
+        pill_backgrounds(p)
+            .iter()
+            .all(|bg| contrast(p.text, mix(*bg, color, alpha)) >= 4.5)
+    };
+    if readable(PILL_FILL_ALPHA) {
+        return PILL_FILL_ALPHA;
+    }
+    let top = (PILL_FILL_ALPHA * 100.0).round() as u8;
+    (0..top)
+        .rev()
+        .map(|percent| f32::from(percent) / 100.0)
+        .find(|alpha| readable(*alpha))
+        .unwrap_or(0.0)
+}
+
+/// Ref pill (branch or tag label): outline and a light fill in the color
+/// of [`ref_pill_color`], so graph and menu pills look the same.
+pub fn ref_pill(
+    kind: RefKind,
+    is_head: bool,
+    lane: Option<u32>,
+) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let p = palette(theme);
-        let color = match kind {
-            RefKind::LocalBranch if is_head => p.accent,
-            RefKind::LocalBranch => p.lanes[5],
-            RefKind::RemoteBranch => p.text_muted,
-            RefKind::Tag => p.warning,
-        };
+        let color = ref_pill_color(&p, kind, is_head, lane);
         container::Style {
-            background: Some(Background::Color(color.scale_alpha(0.25))),
+            background: Some(Background::Color(
+                color.scale_alpha(pill_fill_alpha(&p, color)),
+            )),
             border: Border::default().rounded(3).width(1).color(color),
             text_color: Some(p.text),
             ..container::Style::default()
@@ -1168,9 +1216,95 @@ pub fn menu_item(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Menu item in the danger tone (finding #64): label and icon in the
+/// danger color, dimmed like other disabled items when disabled.
+pub fn menu_item_danger(theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette(theme);
+    match status {
+        button::Status::Hovered | button::Status::Pressed => {
+            button_style(Some(p.bg_selected), p.danger)
+        }
+        button::Status::Disabled => button_style(None, p.danger.scale_alpha(0.6)),
+        button::Status::Active => button_style(None, p.danger),
+    }
+}
+
+/// Color of a menu item's icon (finding #64): muted like the app's other
+/// icons, the danger color in the danger tone; dimmed like the label of
+/// a disabled item.
+pub fn menu_icon_color(p: &ThemePalette, danger: bool, enabled: bool) -> Color {
+    let color = if danger { p.danger } else { p.text_muted };
+    if enabled {
+        color
+    } else {
+        color.scale_alpha(0.6)
+    }
+}
+
+/// Ref pill inside a menu label (finding #64): the graph's pill style; in
+/// a disabled item frame, fill and text are dimmed like its label.
+pub fn menu_pill(
+    kind: RefKind,
+    is_head: bool,
+    lane: Option<u32>,
+    enabled: bool,
+) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let style = ref_pill(kind, is_head, lane)(theme);
+        if enabled {
+            return style;
+        }
+        let p = palette(theme);
+        container::Style {
+            background: style.background.map(|b| b.scale_alpha(0.6)),
+            border: style.border.color(style.border.color.scale_alpha(0.6)),
+            text_color: Some(p.text_muted.scale_alpha(0.6)),
+            ..style
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finding #64: pills take the lane color of their row; tags stay
+    /// yellow; without a row the kind's color.
+    #[test]
+    fn pills_use_the_lane_color() {
+        let p = &DARK;
+        let flow = git_graph::flow::FLOW_COLOR_BASE;
+        for (kind, head) in [
+            (RefKind::LocalBranch, false),
+            (RefKind::LocalBranch, true),
+            (RefKind::RemoteBranch, false),
+        ] {
+            assert_eq!(ref_pill_color(p, kind, head, Some(2)), p.lanes[2]);
+            assert_eq!(ref_pill_color(p, kind, head, Some(10)), p.lanes[2]);
+            assert_eq!(
+                ref_pill_color(p, kind, head, Some(flow + 3)),
+                p.flow.development
+            );
+        }
+        assert_eq!(ref_pill_color(p, RefKind::Tag, false, Some(2)), p.warning);
+        assert_eq!(ref_pill_color(p, RefKind::Tag, false, None), p.warning);
+        assert_eq!(
+            ref_pill_color(p, RefKind::LocalBranch, false, None),
+            p.lanes[5]
+        );
+        assert_eq!(
+            ref_pill_color(p, RefKind::LocalBranch, true, None),
+            p.accent
+        );
+        assert_eq!(
+            ref_pill_color(p, RefKind::RemoteBranch, false, None),
+            p.text_muted
+        );
+        // Graph and menu draw the same style for the same ref and lane.
+        let style = ref_pill(RefKind::LocalBranch, true, Some(4))(&Theme::Dark);
+        let lane = lane_color(&palette(&Theme::Dark), 4);
+        assert_eq!(style.border.color, lane);
+    }
 
     /// Fix/sidebar-section-headers: the title keeps the full text color;
     /// only hovering (and pressing) adds the list item background.

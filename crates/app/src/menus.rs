@@ -3,7 +3,43 @@
 //! built from plain facts so the enable rules are testable.
 
 use crate::app::{CheckoutTarget, Message};
-use crate::overlay::MenuEntry;
+use crate::icons::Icon;
+use crate::overlay::{LabelPart, MenuEntry, PillKind};
+
+/// Piece of a menu label (finding #64): text, or a ref name drawn as a
+/// pill.
+#[derive(Debug, Clone, Copy)]
+enum Piece<'a> {
+    Text(&'a str),
+    Ref(&'a str, PillKind),
+}
+
+/// The rich label of `pieces`; the pills get their look from the graph
+/// when the app opens the menu (`overlay::resolve_pills`).
+fn parts(pieces: &[Piece<'_>]) -> Vec<LabelPart> {
+    pieces
+        .iter()
+        .map(|piece| match *piece {
+            Piece::Text(text) => LabelPart::text(text),
+            Piece::Ref(name, kind) => LabelPart::pill(name, kind),
+        })
+        .collect()
+}
+
+/// The checked-out branch `head` as a pill; "HEAD" (detached) as the HEAD
+/// pill.
+fn head_ref(head: &str) -> Piece<'_> {
+    if head == "HEAD" {
+        Piece::Ref(head, PillKind::Head)
+    } else {
+        Piece::Ref(head, PillKind::Local)
+    }
+}
+
+/// `entry` with the label `pieces`.
+fn rich(entry: MenuEntry, pieces: &[Piece<'_>]) -> MenuEntry {
+    entry.with_parts(parts(pieces))
+}
 
 /// Hide/Show and Solo/Unsolo of a branch (M5-08); the checked-out branch
 /// cannot be hidden.
@@ -23,6 +59,7 @@ fn visibility_entries(
             kind,
         }),
         hint: is_head.then(|| "Checked-out branch".to_owned()),
+        look: Default::default(),
     };
     let solo = action(
         if soloed { "Unsolo" } else { "Solo" },
@@ -55,6 +92,7 @@ fn action(label: &str, enabled: bool, message: Message) -> MenuEntry {
         enabled,
         message: Box::new(message),
         hint: None,
+        look: Default::default(),
     }
 }
 
@@ -111,9 +149,7 @@ pub fn commit(
         // After the message entry (M15-11).
         let at = entries
             .iter()
-            .position(
-                |e| matches!(e, MenuEntry::Item { label, .. } if label == "Edit commit message"),
-            )
+            .position(|e| e.label() == Some("Edit commit message"))
             .map_or(entries.len(), |i| i + 1);
         let enabled = writable && author.block.is_none();
         entries.insert(
@@ -124,6 +160,7 @@ pub fn commit(
                 enabled,
                 hint: author.block.filter(|_| writable),
                 message: Box::new(Message::ChangeAuthorStart(author.ids)),
+                look: Default::default(),
             },
         );
     }
@@ -142,7 +179,8 @@ fn commit_menu_entries(
             "Checkout this commit",
             writable,
             Message::Checkout(CheckoutTarget::Commit(id.into())),
-        ),
+        )
+        .with_icon(Icon::Checkout),
         action(
             "Create branch here",
             writable,
@@ -170,27 +208,33 @@ fn commit_menu_entries(
             facts.rebase_from,
             &facts.reason("Only commits before the checked-out commit can be rebased"),
             Message::RebasePanelOpened(id.into()),
-        ),
+        )
+        .with_icon(Icon::Rebase),
         gated(
             "Cherry-pick commit",
             writable,
             facts.pickable,
             &facts.reason("The commit is the checked-out commit"),
             Message::CherryPick(vec![id.into()]),
-        ),
+        )
+        .with_icon(Icon::CherryPick),
         gated(
             "Revert commit",
             writable,
             facts.revertable,
             &facts.reason("There is no checked-out commit"),
             Message::RevertStart(id.into()),
-        ),
-        gated(
-            &format!("Reset {head} to this commit…"),
-            writable,
-            facts.resettable,
-            &facts.reason("There is no checked-out commit"),
-            Message::ResetStart(id.into()),
+        )
+        .with_icon(Icon::Revert),
+        reset_entry(
+            head,
+            gated(
+                "",
+                writable,
+                facts.resettable,
+                &facts.reason("There is no checked-out commit"),
+                Message::ResetStart(id.into()),
+            ),
         ),
         MenuEntry::Separator,
         action("Copy SHA", true, Message::CopyToClipboard(id.into())),
@@ -222,45 +266,94 @@ pub struct LocalBranch<'a> {
     pub resettable: bool,
 }
 
+/// "Reset <head> to this commit…" (finding #64: head as pill, danger).
+fn reset_entry(head: &str, entry: MenuEntry) -> MenuEntry {
+    rich(
+        entry,
+        &[
+            Piece::Text("Reset "),
+            head_ref(head),
+            Piece::Text(" to this commit…"),
+        ],
+    )
+    .with_icon(Icon::History)
+    .danger()
+}
+
 /// "Merge X into Y", "Rebase Y onto X" and, if possible, "Fast-forward Y
-/// to X" for the branch with full reference name `reference` and display
-/// name `name`.
+/// to X" for the ref of `kind` with full reference name `reference` and
+/// display name `name`.
 fn merge_entries(
     name: &str,
+    kind: PillKind,
     reference: &str,
     head: &str,
     head_can_fast_forward: bool,
     writable: bool,
 ) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
+    let source = Piece::Ref(name, kind);
     if head_can_fast_forward {
-        entries.push(action(
-            &format!("Fast-forward {head} to {name}"),
-            writable,
-            Message::FastForward {
-                branch: None,
-                source: reference.into(),
-                autostash: false,
-            },
-        ));
+        entries.push(
+            rich(
+                action(
+                    "",
+                    writable,
+                    Message::FastForward {
+                        branch: None,
+                        source: reference.into(),
+                        autostash: false,
+                    },
+                ),
+                &[
+                    Piece::Text("Fast-forward "),
+                    head_ref(head),
+                    Piece::Text(" to "),
+                    source,
+                ],
+            )
+            .with_icon(Icon::FastForward),
+        );
     }
-    entries.push(action(
-        &format!("Merge {name} into {head}"),
-        writable,
-        Message::Merge {
-            source: reference.into(),
-            autostash: false,
-        },
-    ));
-    entries.push(action(
-        &format!("Rebase {head} onto {name}"),
-        writable,
-        Message::Rebase {
-            onto: reference.into(),
-            autostash: false,
-            confirmed: false,
-        },
-    ));
+    entries.push(
+        rich(
+            action(
+                "",
+                writable,
+                Message::Merge {
+                    source: reference.into(),
+                    autostash: false,
+                },
+            ),
+            &[
+                Piece::Text("Merge "),
+                source,
+                Piece::Text(" into "),
+                head_ref(head),
+            ],
+        )
+        .with_icon(Icon::Merge),
+    );
+    entries.push(
+        rich(
+            action(
+                "",
+                writable,
+                Message::Rebase {
+                    onto: reference.into(),
+                    autostash: false,
+                    confirmed: false,
+                },
+            ),
+            &[
+                Piece::Text("Rebase "),
+                head_ref(head),
+                Piece::Text(" onto "),
+                source,
+            ],
+        )
+        .with_icon(Icon::Rebase),
+    );
     entries
 }
 
@@ -282,10 +375,13 @@ fn commit_entries(
                 label: label.into(),
             },
         ),
-        action(
-            &format!("Reset {head} to this commit…"),
-            writable && resettable,
-            Message::ResetStart(target.into()),
+        reset_entry(
+            head,
+            action(
+                "",
+                writable && resettable,
+                Message::ResetStart(target.into()),
+            ),
         ),
     ]
 }
@@ -314,12 +410,19 @@ pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
     };
     let mut entries = Vec::new();
     // Like GitKraken: no Checkout for the checked-out branch.
+    let branch = Piece::Ref(name, PillKind::Local);
     if !is_head {
-        entries.push(action(
-            &format!("Checkout {name}"),
-            writable,
-            Message::Checkout(CheckoutTarget::Local(name.into())),
-        ));
+        entries.push(
+            rich(
+                action(
+                    "",
+                    writable,
+                    Message::Checkout(CheckoutTarget::Local(name.into())),
+                ),
+                &[Piece::Text("Checkout "), branch],
+            )
+            .with_icon(Icon::Checkout),
+        );
         entries.push(MenuEntry::Separator);
     }
     entries.extend([
@@ -343,6 +446,7 @@ pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
         entries.push(MenuEntry::Separator);
         entries.extend(merge_entries(
             name,
+            PillKind::Local,
             &format!("refs/heads/{name}"),
             head,
             head_can_fast_forward,
@@ -353,19 +457,24 @@ pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
     entries.extend(commit_entries(target, name, head, writable, resettable));
     entries.extend([
         MenuEntry::Separator,
-        action(
-            &format!("Rename {name}…"),
-            writable,
-            Message::RenameStart(name.into()),
+        rich(
+            action("", writable, Message::RenameStart(name.into())),
+            &[Piece::Text("Rename "), branch, Piece::Text("…")],
         ),
         // The checked-out branch cannot be deleted.
-        MenuEntry::Item {
-            label: format!("Delete {name}"),
-            shortcut: None,
-            enabled: writable && !is_head,
-            message: Box::new(Message::DeleteBranch(name.into())),
-            hint: is_head.then(|| "Checked-out branch".to_owned()),
-        },
+        rich(
+            MenuEntry::Item {
+                label: String::new(),
+                shortcut: None,
+                enabled: writable && !is_head,
+                message: Box::new(Message::DeleteBranch(name.into())),
+                hint: is_head.then(|| "Checked-out branch".to_owned()),
+                look: Default::default(),
+            },
+            &[Piece::Text("Delete "), branch],
+        )
+        .with_icon(Icon::Trash)
+        .danger(),
         MenuEntry::Separator,
         action(
             "Copy branch name",
@@ -432,20 +541,33 @@ pub fn remote_branch(branch: RemoteBranch<'_>) -> Vec<MenuEntry> {
         resettable,
     } = branch;
     let reference = format!("refs/remotes/{name}");
+    let branch = Piece::Ref(name, PillKind::Remote);
     let mut entries = Vec::new();
     if let Some(local) = behind_local {
-        entries.push(action(
-            &format!("Fast-forward {local} to {name}"),
-            writable,
-            Message::FastForward {
-                branch: Some(local.into()),
-                source: reference.clone(),
-                autostash: false,
-            },
-        ));
+        entries.push(
+            rich(
+                action(
+                    "",
+                    writable,
+                    Message::FastForward {
+                        branch: Some(local.into()),
+                        source: reference.clone(),
+                        autostash: false,
+                    },
+                ),
+                &[
+                    Piece::Text("Fast-forward "),
+                    Piece::Ref(local, PillKind::Local),
+                    Piece::Text(" to "),
+                    branch,
+                ],
+            )
+            .with_icon(Icon::FastForward),
+        );
     }
     entries.extend(merge_entries(
         name,
+        PillKind::Remote,
         &reference,
         head,
         head_can_fast_forward,
@@ -453,19 +575,24 @@ pub fn remote_branch(branch: RemoteBranch<'_>) -> Vec<MenuEntry> {
     ));
     entries.extend([
         MenuEntry::Separator,
-        action(
-            &format!("Checkout {name}"),
-            writable,
-            Message::Checkout(CheckoutTarget::Remote(name.into())),
-        ),
+        rich(
+            action(
+                "",
+                writable,
+                Message::Checkout(CheckoutTarget::Remote(name.into())),
+            ),
+            &[Piece::Text("Checkout "), branch],
+        )
+        .with_icon(Icon::Checkout),
     ]);
     entries.extend(commit_entries(target, name, head, writable, resettable));
     entries.extend([
-        action(
-            &format!("Delete {name}"),
-            writable,
-            Message::DeleteRemoteBranch(name.into()),
-        ),
+        rich(
+            action("", writable, Message::DeleteRemoteBranch(name.into())),
+            &[Piece::Text("Delete "), branch],
+        )
+        .with_icon(Icon::Trash)
+        .danger(),
         MenuEntry::Separator,
         action(
             "Copy branch name",
@@ -516,17 +643,21 @@ pub struct DropFacts<'a> {
     pub writable: bool,
 }
 
-fn needs_checkout(label: &str, enabled: bool, branch: &str, message: Message) -> MenuEntry {
+fn needs_checkout(label: &[Piece<'_>], enabled: bool, branch: &str, message: Message) -> MenuEntry {
     if enabled {
-        return action(label, true, message);
+        return rich(action("", true, message), label);
     }
-    MenuEntry::Item {
-        label: label.into(),
-        shortcut: None,
-        enabled: false,
-        message: Box::new(message),
-        hint: Some(format!("Check out {branch} first")),
-    }
+    rich(
+        MenuEntry::Item {
+            label: String::new(),
+            shortcut: None,
+            enabled: false,
+            message: Box::new(message),
+            hint: Some(format!("Check out {branch} first")),
+            look: Default::default(),
+        },
+        label,
+    )
 }
 
 /// Menu after dropping branch S onto branch T (planning decision M4):
@@ -554,43 +685,89 @@ pub fn drop_menu(facts: DropFacts<'_>) -> Vec<MenuEntry> {
     let source_ref = reference(source, source_remote);
     let target_checked_out = !target_remote && head == Some(target);
     let source_checked_out = !source_remote && head == Some(source);
+    let pill = |name, remote| {
+        Piece::Ref(
+            name,
+            if remote {
+                PillKind::Remote
+            } else {
+                PillKind::Local
+            },
+        )
+    };
+    let (source_pill, target_pill) = (pill(source, source_remote), pill(target, target_remote));
     let mut entries = Vec::new();
     if can_fast_forward && !target_remote {
-        entries.push(action(
-            &format!("Fast-forward {target} to {source}"),
-            writable,
-            Message::FastForward {
-                branch: (!target_checked_out).then(|| target.to_owned()),
-                source: source_ref.clone(),
+        entries.push(
+            rich(
+                action(
+                    "",
+                    writable,
+                    Message::FastForward {
+                        branch: (!target_checked_out).then(|| target.to_owned()),
+                        source: source_ref.clone(),
+                        autostash: false,
+                    },
+                ),
+                &[
+                    Piece::Text("Fast-forward "),
+                    target_pill,
+                    Piece::Text(" to "),
+                    source_pill,
+                ],
+            )
+            .with_icon(Icon::FastForward),
+        );
+    }
+    entries.push(
+        needs_checkout(
+            &[
+                Piece::Text("Merge "),
+                source_pill,
+                Piece::Text(" into "),
+                target_pill,
+            ],
+            writable && target_checked_out,
+            target,
+            Message::Merge {
+                source: source_ref,
                 autostash: false,
             },
-        ));
-    }
-    entries.push(needs_checkout(
-        &format!("Merge {source} into {target}"),
-        writable && target_checked_out,
-        target,
-        Message::Merge {
-            source: source_ref,
-            autostash: false,
-        },
-    ));
-    entries.push(needs_checkout(
-        &format!("Rebase {source} onto {target}"),
-        writable && source_checked_out,
-        source,
-        Message::Rebase {
-            onto: reference(target, target_remote),
-            autostash: false,
-            confirmed: false,
-        },
-    ));
-    entries.push(needs_checkout(
-        &format!("Interactive rebase {source} onto {target}"),
-        writable && source_checked_out,
-        source,
-        Message::RebasePanelOpened(target_commit.to_owned()),
-    ));
+        )
+        .with_icon(Icon::Merge),
+    );
+    entries.push(
+        needs_checkout(
+            &[
+                Piece::Text("Rebase "),
+                source_pill,
+                Piece::Text(" onto "),
+                target_pill,
+            ],
+            writable && source_checked_out,
+            source,
+            Message::Rebase {
+                onto: reference(target, target_remote),
+                autostash: false,
+                confirmed: false,
+            },
+        )
+        .with_icon(Icon::Rebase),
+    );
+    entries.push(
+        needs_checkout(
+            &[
+                Piece::Text("Interactive rebase "),
+                source_pill,
+                Piece::Text(" onto "),
+                target_pill,
+            ],
+            writable && source_checked_out,
+            source,
+            Message::RebasePanelOpened(target_commit.to_owned()),
+        )
+        .with_icon(Icon::Rebase),
+    );
     entries
 }
 
@@ -620,22 +797,22 @@ pub fn tag(tag: Tag<'_>) -> Vec<MenuEntry> {
         resettable,
         remote,
     } = tag;
-    let (push, delete_remote) = match remote {
-        Some(remote) => (
-            format!("Push {name} to {remote}"),
-            format!("Delete {name} from {remote}"),
-        ),
-        None => (
-            format!("Push {name}…"),
-            format!("Delete {name} from remote…"),
-        ),
+    let pill = Piece::Ref(name, PillKind::Tag);
+    // The remote is no ref: plain text.
+    let (push_to, delete_from) = match remote {
+        Some(remote) => (format!(" to {remote}"), format!(" from {remote}")),
+        None => ("…".to_owned(), " from remote…".to_owned()),
     };
     let mut entries = vec![
-        action(&push, writable, Message::PushTag(name.into())),
+        rich(
+            action("", writable, Message::PushTag(name.into())),
+            &[Piece::Text("Push "), pill, Piece::Text(&push_to)],
+        ),
         MenuEntry::Separator,
     ];
     entries.extend(merge_entries(
         name,
+        PillKind::Tag,
         &format!("refs/tags/{name}"),
         head,
         head_can_fast_forward,
@@ -645,16 +822,18 @@ pub fn tag(tag: Tag<'_>) -> Vec<MenuEntry> {
     entries.extend(commit_entries(target, name, head, writable, resettable));
     entries.extend([
         MenuEntry::Separator,
-        action(
-            &format!("Delete {name} locally"),
-            writable,
-            Message::DeleteTag(name.into()),
-        ),
-        action(
-            &delete_remote,
-            writable,
-            Message::DeleteRemoteTag(name.into()),
-        ),
+        rich(
+            action("", writable, Message::DeleteTag(name.into())),
+            &[Piece::Text("Delete "), pill, Piece::Text(" locally")],
+        )
+        .with_icon(Icon::Trash)
+        .danger(),
+        rich(
+            action("", writable, Message::DeleteRemoteTag(name.into())),
+            &[Piece::Text("Delete "), pill, Piece::Text(&delete_from)],
+        )
+        .with_icon(Icon::Trash)
+        .danger(),
         MenuEntry::Separator,
         action("Copy tag name", true, Message::CopyToClipboard(name.into())),
         action(
@@ -700,6 +879,7 @@ pub fn remote(name: &str, facts: &RemoteFacts) -> Vec<MenuEntry> {
             enabled: false,
             message: Box::new(message),
             hint: Some(scope.hint().into()),
+            look: Default::default(),
         },
         None => action(label, writable, message),
     };
@@ -718,7 +898,9 @@ pub fn remote(name: &str, facts: &RemoteFacts) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         config_entry("Edit URL…", Message::EditRemoteUrl(name.into())),
         config_entry("Rename…", Message::RenameRemoteStart(name.into())),
-        config_entry("Remove", Message::RemoveRemote(name.into())),
+        config_entry("Remove", Message::RemoveRemote(name.into()))
+            .with_icon(Icon::Trash)
+            .danger(),
         MenuEntry::Separator,
         action(
             "Hide all",
@@ -747,19 +929,23 @@ pub fn stash(id: &str, writable: bool, restorable: bool) -> Vec<MenuEntry> {
             "Apply stash",
             writable && restorable,
             Message::StashApply(id.into()),
-        ),
+        )
+        .with_icon(Icon::Pop),
         action(
             "Pop stash",
             writable && restorable,
             Message::StashPop(id.into()),
-        ),
+        )
+        .with_icon(Icon::Pop),
         action(
             "Rename stash…",
             writable,
             Message::RenameStashStart(id.into()),
         ),
         MenuEntry::Separator,
-        action("Delete stash", writable, Message::StashDrop(id.into())),
+        action("Delete stash", writable, Message::StashDrop(id.into()))
+            .with_icon(Icon::Trash)
+            .danger(),
     ]
 }
 
@@ -775,7 +961,9 @@ pub fn bulk(
         &plan.menu_label(),
         writable && !plan.is_empty(),
         Message::BulkDeleteStart,
-    )];
+    )
+    .with_icon(Icon::Trash)
+    .danger()];
     if branches {
         entries.push(MenuEntry::Separator);
         entries.push(if all_hidden {
@@ -897,6 +1085,7 @@ fn item_with_hint(label: &str, reason: Option<&str>, message: Message) -> MenuEn
         enabled: reason.is_none(),
         message: Box::new(message),
         hint: reason.map(str::to_owned),
+        look: Default::default(),
     }
 }
 
@@ -922,6 +1111,7 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
         enabled: writable,
         message: Box::new(message),
         hint: None,
+        look: Default::default(),
     };
     let mut entries = Vec::new();
     match area {
@@ -931,7 +1121,8 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
                 "Discard changes",
                 None,
                 Message::Discard(DiscardTarget::File(file.clone())),
-            ),
+            )
+            .danger(),
             write("Ignore", None, Message::IgnoreFile(path.clone())),
             MenuEntry::Separator,
         ]),
@@ -941,7 +1132,8 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
                 "Discard changes",
                 None,
                 Message::Discard(DiscardTarget::Staged(file.clone())),
-            ),
+            )
+            .danger(),
             action(
                 "Copy commit message prompt…",
                 true,
@@ -1933,5 +2125,267 @@ mod tests {
             summary(&stash("s", true, true)).0,
             ["Apply stash", "Pop stash", "Rename stash…", "Delete stash"]
         );
+    }
+
+    /// Label, icon and tone of every item (finding #64).
+    fn looks(menu: &[MenuEntry]) -> Vec<(String, Option<Icon>, crate::overlay::Tone)> {
+        menu.iter()
+            .filter_map(|e| {
+                let look = e.look()?;
+                Some((e.label()?.to_owned(), look.icon, look.tone))
+            })
+            .collect()
+    }
+
+    /// Ref pills of item `label` as (name, kind).
+    fn pills(menu: &[MenuEntry], label: &str) -> Vec<(String, PillKind)> {
+        menu.iter()
+            .find(|e| e.label() == Some(label))
+            .and_then(MenuEntry::look)
+            .map(|look| {
+                look.parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        LabelPart::Ref(r) => Some((r.name.clone(), r.kind)),
+                        LabelPart::Text(_) => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn dropped<'a>(source_remote: bool, head: Option<&'a str>) -> DropFacts<'a> {
+        DropFacts {
+            source: if source_remote {
+                "origin/topic"
+            } else {
+                "topic"
+            },
+            source_remote,
+            target: "main",
+            target_remote: false,
+            target_commit: "c0",
+            head,
+            can_fast_forward: true,
+            writable: true,
+        }
+    }
+
+    fn tag_of(remote: Option<&str>) -> Vec<MenuEntry> {
+        tag(Tag {
+            name: "v1.0",
+            target: "t1",
+            writable: true,
+            head: "main",
+            head_can_fast_forward: true,
+            resettable: true,
+            remote,
+        })
+    }
+
+    /// Finding #64 (ADR-064): only the main and the dangerous actions have
+    /// an icon; reset, delete, drop stash and discard are in the danger
+    /// tone. Every menu is checked entry by entry.
+    #[test]
+    fn icons_and_tones_per_action() {
+        use crate::overlay::Tone::{Danger, Normal};
+        use git_core::ChangeKind;
+        let ahead = local_branch(LocalBranch {
+            name: "topic",
+            target: "c1",
+            is_head: false,
+            has_upstream: true,
+            writable: true,
+            head: "main",
+            head_can_fast_forward: true,
+            hidden: false,
+            soloed: false,
+            resettable: true,
+        });
+        let commit_menu = commit(
+            "c1",
+            "msg",
+            true,
+            CommitFacts::default(),
+            "main",
+            Some(AuthorChange::default()),
+        );
+        let plan = crate::ref_selection::BulkPlan::new(
+            &[(git_core::RefKind::LocalBranch, "a".into())],
+            Some("main"),
+            &[],
+        );
+        let menus: Vec<(&str, Vec<MenuEntry>)> = vec![
+            ("commit", commit_menu),
+            ("local", ahead),
+            ("head", branch(true, true)),
+            ("remote", remote_menu(Some("topic"), true)),
+            ("drop", drop_menu(dropped(false, Some("main")))),
+            ("drop remote", drop_menu(dropped(true, Some("topic")))),
+            ("tag", tag_of(Some("origin"))),
+            ("tag remotes", tag_of(None)),
+            ("remote", remote("origin", &facts(true, None))),
+            ("stash", stash("s", true, true)),
+            ("bulk", bulk(&plan, true, false, true)),
+        ];
+        let expected = |label: &str| -> (Option<Icon>, crate::overlay::Tone) {
+            let starts = |prefix: &str| label.starts_with(prefix);
+            if starts("Checkout ") {
+                (Some(Icon::Checkout), Normal)
+            } else if starts("Merge ") {
+                (Some(Icon::Merge), Normal)
+            } else if starts("Rebase ") || starts("Interactive rebase ") {
+                (Some(Icon::Rebase), Normal)
+            } else if starts("Fast-forward ") {
+                (Some(Icon::FastForward), Normal)
+            } else if starts("Cherry-pick ") {
+                (Some(Icon::CherryPick), Normal)
+            } else if starts("Revert ") {
+                (Some(Icon::Revert), Normal)
+            } else if starts("Reset ") {
+                (Some(Icon::History), Danger)
+            } else if starts("Delete ") || label == "Remove" {
+                (Some(Icon::Trash), Danger)
+            } else if label == "Apply stash" || label == "Pop stash" {
+                (Some(Icon::Pop), Normal)
+            } else {
+                (None, Normal)
+            }
+        };
+        let mut seen = Vec::new();
+        for (name, menu) in &menus {
+            for (label, icon, tone) in looks(menu) {
+                assert_eq!((icon, tone), expected(&label), "{name}: {label}");
+                seen.push(label);
+            }
+        }
+        for label in [
+            "Checkout this commit",
+            "Checkout topic",
+            "Checkout origin/topic",
+            "Merge topic into main",
+            "Rebase main onto topic",
+            "Interactive rebase from here",
+            "Interactive rebase topic onto main",
+            "Fast-forward main to topic",
+            "Fast-forward topic to origin/topic",
+            "Cherry-pick commit",
+            "Revert commit",
+            "Reset main to this commit…",
+            "Delete topic",
+            "Delete origin/topic",
+            "Delete v1.0 locally",
+            "Delete v1.0 from origin",
+            "Delete v1.0 from remote…",
+            "Remove",
+            "Apply stash",
+            "Pop stash",
+            "Delete stash",
+            "Edit commit message",
+            "Change author…",
+            "Copy SHA",
+            "Push v1.0 to origin",
+        ] {
+            assert!(seen.iter().any(|l| l == label), "missing {label}");
+        }
+
+        // Discard: danger, no icon; the rest of the file menus plain.
+        for area in [crate::app::FileArea::Unstaged, crate::app::FileArea::Staged] {
+            let menu = file_menu(&change(ChangeKind::Modified), area, true, true);
+            for (label, icon, tone) in looks(&menu) {
+                let want = if label == "Discard changes" {
+                    Danger
+                } else {
+                    Normal
+                };
+                assert_eq!((icon, tone), (None, want), "{label}");
+            }
+        }
+        // File, submodule and header menus get no pills and no icons.
+        let plain = [
+            file_menu(
+                &change(ChangeKind::Modified),
+                crate::app::FileArea::Commit,
+                true,
+                true,
+            ),
+            submodule("lib", true),
+            submodules_header(true),
+        ];
+        for menu in plain.iter() {
+            for entry in menu {
+                if let Some(look) = entry.look() {
+                    assert!(look.parts.is_empty() && look.icon.is_none(), "{entry:?}");
+                }
+            }
+        }
+    }
+
+    /// Finding #64: ref names in labels are pills of their kind; the
+    /// detached HEAD is the HEAD pill; remote names are plain text.
+    #[test]
+    fn ref_names_in_labels_are_pills() {
+        use PillKind::{Head, Local, Remote, Tag as TagPill};
+        let p = |name: &str, kind| (name.to_owned(), kind);
+        let local = branch(false, true);
+        assert_eq!(
+            pills(&local, "Merge topic into main"),
+            [p("topic", Local), p("main", Local)]
+        );
+        assert_eq!(
+            pills(&local, "Rebase main onto topic"),
+            [p("main", Local), p("topic", Local)]
+        );
+        assert_eq!(pills(&local, "Checkout topic"), [p("topic", Local)]);
+        assert_eq!(pills(&local, "Rename topic…"), [p("topic", Local)]);
+        assert_eq!(pills(&local, "Delete topic"), [p("topic", Local)]);
+        assert_eq!(
+            pills(&local, "Reset main to this commit…"),
+            [p("main", Local)]
+        );
+        assert!(pills(&local, "Copy branch name").is_empty());
+        assert!(pills(&local, "Pull").is_empty());
+
+        let remote = remote_menu(Some("topic"), true);
+        assert_eq!(
+            pills(&remote, "Fast-forward topic to origin/topic"),
+            [p("topic", Local), p("origin/topic", Remote)]
+        );
+        assert_eq!(
+            pills(&remote, "Fast-forward main to origin/topic"),
+            [p("main", Local), p("origin/topic", Remote)]
+        );
+        assert_eq!(
+            pills(&remote, "Delete origin/topic"),
+            [p("origin/topic", Remote)]
+        );
+
+        let dropped = drop_menu(dropped(true, Some("main")));
+        assert_eq!(
+            pills(&dropped, "Merge origin/topic into main"),
+            [p("origin/topic", Remote), p("main", Local)]
+        );
+        assert_eq!(
+            pills(&dropped, "Interactive rebase origin/topic onto main"),
+            [p("origin/topic", Remote), p("main", Local)]
+        );
+
+        let tags = tag_of(Some("origin"));
+        assert_eq!(pills(&tags, "Push v1.0 to origin"), [p("v1.0", TagPill)]);
+        assert_eq!(
+            pills(&tags, "Delete v1.0 from origin"),
+            [p("v1.0", TagPill)]
+        );
+        assert_eq!(
+            pills(&tags, "Merge v1.0 into main"),
+            [p("v1.0", TagPill), p("main", Local)]
+        );
+
+        let detached = commit("c1", "msg", true, CommitFacts::default(), "HEAD", None);
+        assert_eq!(
+            pills(&detached, "Reset HEAD to this commit…"),
+            [p("HEAD", Head)]
+        );
+        assert!(pills(&detached, "Cherry-pick commit").is_empty());
     }
 }

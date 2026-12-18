@@ -365,6 +365,20 @@ Finding #61. The GitKraken item is in section 8 (not blocking).
 - [ ] "Reset column widths" in one repository leaves the other unchanged.
 - [ ] Hiding Author in one repository hides it in all.
 
+## 7za. Context menu look (finding #64) (Windows required, Linux checked in CI)
+
+- [ ] Right click a local branch pill: its name inside "Merge … into …", "Rebase … onto …", "Delete …" is a pill with the same frame color as in the graph.
+- [ ] The same for a remote branch, a tag (yellow), the commit menu, the sidebar menus and the drop menu after dragging a branch onto another.
+- [ ] The checked-out branch pill has the check icon; its frame is in its lane color.
+- [ ] Merge, Rebase, Checkout, Fast-forward, Cherry-pick, Revert, Reset, Delete and Stash pop/drop have an icon on the right; no other entry has one; labels and shortcuts stay aligned.
+- [ ] Reset, Delete, Drop stash and Discard are drawn in the danger color, also when disabled (dimmed, tooltip names the reason).
+- [ ] A branch that is hidden or beyond the loaded commits has a pill in the fallback color, no crash.
+- [ ] A long branch name does not wrap; the label ends in "…" with the full text as tooltip.
+- [ ] Keyboard (Shift+F10, arrows, Enter, Esc) works as before.
+- [ ] Check Dusk, Studio Dark, Light and Sepia: pill text is readable on every pill.
+- [ ] Preferences → Appearance → Manage themes…: the preview pills use the lane colors of the edited theme.
+- [ ] Zoom 125 % and 150 %: menus stay inside the window.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:

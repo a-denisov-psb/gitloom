@@ -80,7 +80,7 @@ fn graph_rows<'a>() -> Element<'a, Message> {
                 row![
                     container(text(name).size(11))
                         .padding([1, 6])
-                        .style(theme::ref_pill(kind, head)),
+                        .style(theme::ref_pill(kind, head, Some(lane))),
                     node(lane),
                     text(message).size(12),
                 ]
