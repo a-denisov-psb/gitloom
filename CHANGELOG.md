@@ -84,6 +84,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Changed
 
+- Branch, remote branch and tag menus start with **Checkout** and **Create branch here**; merge, rebase and fast-forward follow, and Reset sits with Rename and Delete. The checked-out branch and tags (no Checkout) start with Create branch here.
+- Branches and tags hidden behind "+N" in the graph are usable again: hovering the cell lists all refs of the row as pills that can be double-clicked (checkout), right-clicked (their own menu) and dragged; a click on "+N" keeps the list open until you click elsewhere or press Esc. The "+N" tooltip with the names is replaced by this list.
 - Context menus are easier to scan: the main actions (checkout, merge, rebase, fast-forward, cherry-pick, revert, reset, delete, stash pop and drop) and, in the file menus, stage, unstage, discard, open in editor, open in diff tool, blame, history and open file location have an icon on the left, and reset, delete, drop stash and discard are drawn in red. The graph's branch and tag labels now use the lane color of their branch. No entry was removed or moved.
 - While a context menu is open, the key it shows next to an entry (for example S for Stage) runs that entry; before, such keys did nothing.
 - Graph column widths are now kept per repository instead of globally: narrowing a column in one tab no longer affects other repositories. Previously set widths are reset once to the defaults.

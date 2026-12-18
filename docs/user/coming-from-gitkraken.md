@@ -55,6 +55,8 @@ No accounts, no cloud workspaces, no pull request or issue tracker integrations,
 - The command palette also toggles settings and opens any Preferences setting; Ctrl+Shift+P opens it too.
 - **Gitflow layout (experimental)** (gear menu above the graph): with Git flow initialized the graph groups lanes like the classic Git flow diagram, also for deleted branches (Gitloom extension). "Avoid crossing lines (experimental)" below it (on by default) keeps short branches on the inner lanes so their lines do not cross longer ones.
 - Feature, release and hotfix rows of the GITFLOW section show a flag on hover that finishes the branch.
+- Branch, remote branch and tag menus start with **Checkout** and **Create branch here**; merge, rebase and fast-forward follow (GitKraken lists them first).
+- Several refs on one commit: hovering the "+N" cell lists all of them as pills that can be double-clicked, right-clicked and dragged; a click on "+N" keeps the list open.
 - A sparkle button next to "Committing as …" copies a commit message prompt for a tool of your choice (no AI inside Gitloom).
 - Preferences → Editor has no "End of Line Character" (there is no in-app file editor).
 - "About Gitloom" is in the command palette and at the bottom of the Preferences.

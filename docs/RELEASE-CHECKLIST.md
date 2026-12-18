@@ -405,6 +405,22 @@ Finding #61. The GitKraken item is in section 8 (not blocking).
 - [ ] The choice is remembered per repository (close and reopen the tab, another repository keeps its own setting).
 - [ ] Scrolling a long history stays smooth.
 
+## 7zd. Ref menu order and expanded ref pills (findings #67, #68) (Windows required, Linux checked in CI)
+
+- [ ] Right click a local branch that is not checked out (graph pill and left panel): **Checkout `<branch>`** first, **Create branch here** below it, then a separator; Pull/Push/upstream, then merge and rebase follow.
+- [ ] Right click a remote branch: Checkout and Create branch here first, separator, then "Fast-forward `<local>` to `origin/<local>`" (when possible), merge and rebase.
+- [ ] Right click a tag: Create branch here first, separator, then Push, merge and rebase.
+- [ ] Right click the checked-out branch: no Checkout entry; Create branch here first, then a separator.
+- [ ] Disabled entries (e.g. during an operation) keep their place and show their reason; icons, red entries and names look as before.
+- [ ] A row with two refs (e.g. a branch and a remote branch of another name): hovering the cell or "+1" opens a list below the row with both as pills (lane color, check mark of HEAD, cloud icon of combined pills with its tooltip); moving the pointer from the cell into the list keeps it open; leaving both closes it.
+- [ ] Double click the remote entry in the list: it is checked out (tracking branch, or the existing local branch of that name).
+- [ ] Right click the remote entry in the list: the menu of that remote branch, not of the first pill. Dragging an entry onto another branch offers the drop menu.
+- [ ] Esc closes the list; scrolling the graph and selecting another row close it too.
+- [ ] Click "+N": the list stays open when the pointer leaves; a click elsewhere or Esc closes it.
+- [ ] A row with one ref looks and behaves as before (no "+N", no list).
+- [ ] A row near the right window edge (narrow window, long names): the list stops at the window edge; a row near the bottom opens its list above.
+- [ ] A commit with many refs: the list is limited in height and scrolls.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:
@@ -432,3 +448,4 @@ Compare in a current GitKraken and write the answer next to each item:
 - [ ] Finding #61: does GitKraken offer to delete an orphaned `index.lock` or `HEAD.lock` (and does it check for running Git processes)? (Gitloom: "Delete lock & retry", disabled while a Git process runs.)
 - [ ] Finding #63: does GitKraken keep graph column widths per repository or globally?
 - [ ] Finding #65: how does GitKraken 7.5.2 mark the checked-out branch and its commit in the graph? (Gitloom: halo ring around the commit node, as wide as the branch lines; the pill keeps its normal look.)
+- [ ] Finding #68: how does GitKraken 7.5.2 show several refs on one commit, and how does it expand them (hover, click)? (Gitloom: first pill and "+N"; hovering lists all as full pills, a click on "+N" pins the list.)
