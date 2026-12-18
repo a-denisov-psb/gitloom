@@ -775,6 +775,48 @@ mod tests {
         }
     }
 
+    /// Finding #64: text on a ref pill stays readable (4.5:1) in every
+    /// built-in theme, for every pill color (lanes, Git flow colors, tags
+    /// and the fallback colors of the kinds) on every background a pill is
+    /// drawn on at rest (graph and menu); the fill alpha is only lowered
+    /// where that needs it: in Dusk, whose text is light.
+    #[test]
+    fn pill_text_is_readable_in_every_theme() {
+        use crate::theme::{contrast, mix, pill_fill_alpha, PILL_FILL_ALPHA};
+        let mut lowered = Vec::new();
+        for def in builtins() {
+            let p = &*def.palette;
+            let id = &def.id;
+            let flow = &p.flow;
+            let colors: Vec<iced::Color> = p
+                .lanes
+                .iter()
+                .copied()
+                .chain([
+                    flow.production,
+                    flow.hotfix,
+                    flow.release,
+                    flow.development,
+                    flow.unknown,
+                ])
+                .chain(flow.features.as_slice().iter().copied())
+                .chain([p.warning, p.accent, p.text_muted])
+                .collect();
+            for color in colors {
+                let alpha = pill_fill_alpha(p, color);
+                assert!((0.0..=PILL_FILL_ALPHA).contains(&alpha), "{id}: {alpha}");
+                if alpha < PILL_FILL_ALPHA && !lowered.contains(id) {
+                    lowered.push(id.clone());
+                }
+                for (bg_name, bg) in [("graph", p.bg_graph), ("menu", p.bg_panel)] {
+                    let ratio = contrast(p.text, mix(bg, color, alpha));
+                    assert!(ratio >= 4.5, "{id}: pill text on {bg_name} {ratio:.2}");
+                }
+            }
+        }
+        assert_eq!(lowered, [DARK_ID]);
+    }
+
     #[test]
     fn builtins_have_their_ids_names_and_bases() {
         // List order (ADR-060): the dark group, then the light group.

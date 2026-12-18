@@ -1050,7 +1050,7 @@ fn identities(app: &App) -> Element<'_, Message> {
             line = line.push(
                 container(text("Default").size(11))
                     .padding([1, 6])
-                    .style(theme::ref_pill(git_core::RefKind::LocalBranch, true)),
+                    .style(theme::ref_pill(git_core::RefKind::LocalBranch, true, None)),
             );
         }
         line = line.push(space::horizontal());

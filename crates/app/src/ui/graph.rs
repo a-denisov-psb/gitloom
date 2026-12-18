@@ -733,14 +733,14 @@ pub fn graph_row<'a>(
             // The tip of a deleted branch in the Git flow layout (M13-04).
             Some(label) => cell(
                 row![
-                    ref_pills(labels, repo.drag.as_ref()),
+                    ref_pills(labels, repo.drag.as_ref(), color),
                     flow_pill(label, snapshot.flow_tooltip(index).unwrap_or_default())
                 ]
                 .spacing(PILL_SPACING)
                 .align_y(iced::Center),
                 widths.refs,
             ),
-            None => cell(ref_pills(labels, repo.drag.as_ref()), widths.refs),
+            None => cell(ref_pills(labels, repo.drag.as_ref(), color), widths.refs),
         },
     };
     let graph = graph_with_avatar(layout_row, row_index, node, dimmed, overflow);
@@ -934,15 +934,17 @@ pub fn ref_labels(refs: &[&Reference], head: &Head, commit: &Commit) -> Vec<RefL
     labels
 }
 
-/// First label as pill; the rest collapse into "+N" with a tooltip listing them.
+/// First label as pill in lane color id `lane` of its row (finding #64);
+/// the rest collapse into "+N" with a tooltip listing them.
 fn ref_pills<'a>(
     labels: Vec<RefLabel>,
     drag: Option<&crate::repo_view::BranchDrag>,
+    lane: u32,
 ) -> Element<'a, Message> {
     let Some(first) = labels.first() else {
         return text("").into();
     };
-    let mut pills = row![pill(first, drag)]
+    let mut pills = row![pill(first, drag, lane)]
         .spacing(PILL_SPACING)
         .align_y(iced::Center);
     if labels.len() > 1 {
@@ -961,7 +963,11 @@ fn ref_pills<'a>(
     pills.into()
 }
 
-fn pill<'a>(label: &RefLabel, drag: Option<&crate::repo_view::BranchDrag>) -> Element<'a, Message> {
+fn pill<'a>(
+    label: &RefLabel,
+    drag: Option<&crate::repo_view::BranchDrag>,
+    lane: u32,
+) -> Element<'a, Message> {
     let kind = match label.kind {
         LabelKind::Local => RefKind::LocalBranch,
         LabelKind::Remote => RefKind::RemoteBranch,
@@ -991,7 +997,7 @@ fn pill<'a>(label: &RefLabel, drag: Option<&crate::repo_view::BranchDrag>) -> El
     let pill = container(content)
         .padding([1.0, PILL_PADDING])
         .clip(true)
-        .style(theme::ref_pill(kind, label.head));
+        .style(theme::ref_pill(kind, label.head, Some(lane)));
     let pill: Element<'_, Message> = match &label.checkout {
         Some(target) => {
             crate::ui::context_area::double_click_area(pill, Message::Checkout(target.clone()))
