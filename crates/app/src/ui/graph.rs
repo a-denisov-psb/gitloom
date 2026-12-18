@@ -49,7 +49,7 @@ const STASH_ICON: f32 = 10.0;
 /// reference screenshot; style tokens in M9): line width, the radius of
 /// the rounded 90° turn where an edge leaves or joins a node, and the
 /// dotted pattern of WIP and stash edges.
-const LINE_WIDTH: f32 = 1.5;
+pub(crate) const LINE_WIDTH: f32 = 1.5;
 const CORNER_RADIUS: f32 = 6.0;
 const DASH: [f32; 2] = [2.0, 2.0];
 /// Lines run this far past the top and bottom edge of their row. The canvas
@@ -513,15 +513,8 @@ fn pills_width(labels: &[RefLabel]) -> f32 {
     let Some(first) = labels.first() else {
         return 0.0;
     };
-    // Padding 6 on both sides and the 1 px border; the HEAD pill's name
-    // is bold (finding #65).
-    let font = if first.is_head_pill() {
-        crate::overlay::HEAD_PILL_FONT
-    } else {
-        crate::overlay::text_font()
-    };
-    let mut pill =
-        2.0 * PILL_PADDING + 2.0 + crate::overlay::text_width_in(&first.text, PILL_TEXT_SIZE, font);
+    // Padding 6 on both sides and the 1 px border.
+    let mut pill = 2.0 * PILL_PADDING + 2.0 + text_width(&first.text, PILL_TEXT_SIZE);
     if first.head && first.kind == LabelKind::Local {
         pill += PILL_ICON_SIZE + PILL_SPACING;
     }
@@ -870,12 +863,6 @@ pub struct RefLabel {
 }
 
 impl RefLabel {
-    /// Drawn as the HEAD pill (finding #65): the checked-out branch or a
-    /// detached HEAD; remote and tag pills never are.
-    pub fn is_head_pill(&self) -> bool {
-        self.head && matches!(self.kind, LabelKind::Local | LabelKind::DetachedHead)
-    }
-
     /// Name plus the remotes of a combined pill: "main (origin, upstream)".
     pub fn description(&self) -> String {
         if self.remotes.is_empty() {
@@ -1000,48 +987,30 @@ fn pill<'a>(
         LabelKind::Tag => RefKind::Tag,
         LabelKind::DetachedHead => RefKind::LocalBranch,
     };
-    // The checked-out branch and a detached HEAD: solid pill, bold name,
-    // icons in the pill's text color (finding #65, ADR-065).
-    let head_pill = label.is_head_pill();
-    let on_pill = move |icon: Icon, size: f32, normal: fn(&theme::ThemePalette) -> iced::Color| {
-        icons::colored(icon, size, move |t: &iced::Theme| {
-            let p = theme::palette(t);
-            if head_pill {
-                theme::head_pill_text(theme::ref_pill_color(&p, kind, true, Some(lane)))
-            } else {
-                normal(&p)
-            }
-        })
-    };
     let mut content = row![].spacing(PILL_SPACING).align_y(iced::Center);
     if label.head && label.kind == LabelKind::Local {
-        content = content.push(on_pill(Icon::Check, PILL_ICON_SIZE, |p| p.text));
+        content = content.push(icons::tinted(Icon::Check, PILL_ICON_SIZE, |p| p.text));
     }
-    let name = text(label.text.clone())
-        .size(PILL_TEXT_SIZE)
-        .wrapping(text::Wrapping::None);
-    content = content.push(if head_pill {
-        name.font(crate::overlay::HEAD_PILL_FONT)
-    } else {
-        name
-    });
+    content = content.push(
+        text(label.text.clone())
+            .size(PILL_TEXT_SIZE)
+            .wrapping(text::Wrapping::None),
+    );
     if !label.remotes.is_empty() {
         // GitKraken shows a remote icon on combined pills; the names are
         // in the tooltip.
         content = content.push(tooltip(
-            on_pill(Icon::Cloud, REMOTE_ICON_SIZE, |p| p.text_muted),
+            icons::tinted(Icon::Cloud, REMOTE_ICON_SIZE, |p| p.text_muted),
             container(text(label.remotes.join(", ")).size(12))
                 .padding([4, 8])
                 .style(theme::tooltip),
             tooltip::Position::Bottom,
         ));
     }
-    let pill = container(content).padding([1.0, PILL_PADDING]).clip(true);
-    let pill = if head_pill {
-        pill.style(theme::head_pill(kind, Some(lane)))
-    } else {
-        pill.style(theme::ref_pill(kind, label.head, Some(lane)))
-    };
+    let pill = container(content)
+        .padding([1.0, PILL_PADDING])
+        .clip(true)
+        .style(theme::ref_pill(kind, label.head, Some(lane)));
     let pill: Element<'_, Message> = match &label.checkout {
         Some(target) => {
             crate::ui::context_area::double_click_area(pill, Message::Checkout(target.clone()))
@@ -1252,27 +1221,42 @@ fn graph_cell<'a>(
 /// Radius of the ring around an avatar.
 const RING_RADIUS: f32 = NODE_RADIUS + 1.0;
 
-/// HEAD halo (finding #65, ADR-065): a ring of this width with this gap
-/// to the edge of the node.
-const HALO_WIDTH: f32 = 2.0;
-const HALO_GAP: f32 = 2.5;
+/// HEAD halo (finding #65, ADR-065): a ring as wide as the branch lines
+/// ([`LINE_WIDTH`], update 28) with this gap between the outer edge of the
+/// drawn node and the inner edge of the ring.
+pub(crate) const HALO_GAP: f32 = 2.5;
 
-/// Radius (middle of the ring) of the HEAD halo around `node`, `None` for
-/// nodes without one (WIP, stash). Around an avatar it lies outside the
+/// Stroke of the HEAD halo in `color`: as wide as the branch lines.
+fn halo_stroke(color: Color) -> Stroke<'static> {
+    Stroke::default().with_color(color).with_width(LINE_WIDTH)
+}
+
+/// Radius of the outer edge of the drawn `node`: the filled circle of an
+/// initials node or merge point, the avatar's ring (its middle plus half
+/// a line); `None` for nodes without a halo (WIP, stash).
+fn node_edge(node: &Node) -> Option<f32> {
+    match node {
+        Node::Commit {
+            avatar: Some(_), ..
+        } => Some(RING_RADIUS + LINE_WIDTH / 2.0),
+        Node::Commit { avatar: None, .. } => Some(NODE_RADIUS),
+        Node::Merge => Some(MERGE_RADIUS),
+        Node::Wip | Node::Stash => None,
+    }
+}
+
+/// Radius (middle of the ring) of the HEAD halo around `node`: the gap
+/// and half the line width beyond the node's outer edge; `None` for nodes
+/// without one (WIP, stash). Around an avatar it lies outside the
 /// avatar's ring: the double ring is intended.
 fn halo_radius(node: &Node) -> Option<f32> {
-    let edge = match node {
-        Node::Commit { .. } => NODE_RADIUS,
-        Node::Merge => MERGE_RADIUS,
-        Node::Wip | Node::Stash => return None,
-    };
-    Some(edge + HALO_GAP + HALO_WIDTH / 2.0)
+    node_edge(node).map(|edge| edge + HALO_GAP + LINE_WIDTH / 2.0)
 }
 
 /// The halo around a node at `node` with `radius` lies inside a cell of
 /// `bounds` (never cut off at the cell edge).
 fn halo_fits(node: Point, radius: f32, bounds: iced::Size) -> bool {
-    let outer = radius + HALO_WIDTH / 2.0;
+    let outer = radius + LINE_WIDTH / 2.0;
     node.x - outer >= 0.0
         && node.x + outer <= bounds.width
         && node.y - outer >= 0.0
@@ -1337,12 +1321,7 @@ impl canvas::Program<Message> for GraphCell {
                 } else {
                     halo
                 };
-                frame.stroke(
-                    &Path::circle(node, radius),
-                    canvas::Stroke::default()
-                        .with_color(halo)
-                        .with_width(HALO_WIDTH),
-                );
+                frame.stroke(&Path::circle(node, radius), halo_stroke(halo));
             }
         }
         match &self.node {
@@ -1917,9 +1896,10 @@ mod tests {
             let content = lanes_width(lanes);
             let last = lane_x(lanes - 1) + NODE_RADIUS;
             assert!(last <= content, "{lanes}: {last} > {content}");
-            // The HEAD halo of the last lane fits too.
+            // The HEAD halo of the last lane fits too, around every node.
             let node = Point::new(lane_x(lanes - 1), ROW_HEIGHT / 2.0);
-            for radius in [NODE_RADIUS, MERGE_RADIUS].map(|r| r + HALO_GAP + 1.0) {
+            for kind in halo_nodes() {
+                let radius = halo_radius(&kind).unwrap();
                 assert!(halo_fits(node, radius, size(content)), "{lanes}");
             }
         }
@@ -1927,39 +1907,70 @@ mod tests {
         for width in [MIN_GRAPH_WIDTH, 50.0, 77.7, 120.0] {
             let slot = overflow_slot(width, 12).unwrap();
             let node = Point::new(lane_x(slot), ROW_HEIGHT / 2.0);
-            let radius = halo_radius(&Node::Merge).unwrap().max(
-                halo_radius(&Node::Commit {
-                    initials: String::new(),
-                    avatar: None,
-                })
-                .unwrap(),
-            );
-            assert!(halo_fits(node, radius, size(width)), "{width}");
+            for kind in halo_nodes() {
+                let radius = halo_radius(&kind).unwrap();
+                assert!(halo_fits(node, radius, size(width)), "{width}");
+            }
         }
     }
 
-    /// Finding #65: the halo's radii (middle of the 2 px ring, 2.5 px gap)
-    /// and its absence on WIP and stash nodes; it fits a 30 px row.
+    /// The nodes with a HEAD halo: initials, avatar, merge point.
+    fn halo_nodes() -> [Node; 3] {
+        [
+            Node::Commit {
+                initials: "AB".into(),
+                avatar: None,
+            },
+            Node::Commit {
+                initials: "AB".into(),
+                avatar: Some(iced::widget::image::Handle::from_bytes(Vec::new())),
+            },
+            Node::Merge,
+        ]
+    }
+
+    /// Finding #65 (update 28): the halo is exactly as wide as the branch
+    /// lines; its radii (middle of the ring) lie the 2.5 px gap and half a
+    /// line beyond the node's outer edge; WIP and stash nodes have none;
+    /// every ring stays inside half the 30 px row.
     #[test]
     fn halo_radii_and_nodes() {
-        let commit = Node::Commit {
-            initials: "AB".into(),
-            avatar: None,
-        };
-        assert_eq!(halo_radius(&commit), Some(12.5));
-        assert_eq!(halo_radius(&Node::Merge), Some(8.0));
+        assert_eq!(halo_stroke(Color::WHITE).width, LINE_WIDTH);
+        assert_eq!(
+            halo_stroke(Color::WHITE).width,
+            line(Color::WHITE, false).width
+        );
+        const { assert!(LINE_WIDTH < 2.0) };
+        let half = LINE_WIDTH / 2.0;
+        let [initials, avatar, merge] = halo_nodes();
+        // 9 + 2.5 + 0.75 = 12.25
+        assert_eq!(halo_radius(&initials), Some(NODE_RADIUS + HALO_GAP + half));
+        assert_eq!(halo_radius(&initials), Some(12.25));
+        // Avatar ring 10 + 0.75 = 10.75 outer edge; + 2.5 + 0.75 = 14
+        assert_eq!(
+            halo_radius(&avatar),
+            Some(RING_RADIUS + half + HALO_GAP + half)
+        );
+        assert_eq!(halo_radius(&avatar), Some(14.0));
+        // 4.5 + 2.5 + 0.75 = 7.75
+        assert_eq!(halo_radius(&merge), Some(MERGE_RADIUS + HALO_GAP + half));
+        assert_eq!(halo_radius(&merge), Some(7.75));
         assert_eq!(halo_radius(&Node::Wip), None);
         assert_eq!(halo_radius(&Node::Stash), None);
-        // Outside the avatar ring (1.5 px line).
-        const { assert!(12.5 - HALO_WIDTH / 2.0 > RING_RADIUS + LINE_WIDTH / 2.0) };
+        // The gap between the avatar ring and the halo is the gap.
+        let avatar_outer = RING_RADIUS + half;
+        let halo_inner = halo_radius(&avatar).unwrap() - half;
+        assert!((halo_inner - avatar_outer - HALO_GAP).abs() < 1e-6);
+        // Every ring's outer edge stays below half the row height.
+        for kind in halo_nodes() {
+            let outer = halo_radius(&kind).unwrap() + half;
+            assert!(outer < ROW_HEIGHT / 2.0, "{outer}");
+        }
         let row = iced::Size::new(200.0, ROW_HEIGHT);
-        assert!(halo_fits(
-            Point::new(lane_x(0), ROW_HEIGHT / 2.0),
-            12.5,
-            row
-        ));
+        let r = halo_radius(&avatar).unwrap();
+        assert!(halo_fits(Point::new(lane_x(0), ROW_HEIGHT / 2.0), r, row));
         // Cut off at the right edge: left out.
-        assert!(!halo_fits(Point::new(195.0, ROW_HEIGHT / 2.0), 12.5, row));
+        assert!(!halo_fits(Point::new(195.0, ROW_HEIGHT / 2.0), r, row));
     }
 
     /// Finding #65: only the HEAD commit's row has a halo: a merge as
@@ -2000,104 +2011,6 @@ mod tests {
         let mut clean = (**snapshot).clone();
         clean.has_wip = false;
         assert!(has_halo(&clean, 0));
-    }
-
-    /// Finding #65: the HEAD pill style goes to the checked-out branch
-    /// and the detached HEAD marker only; remote and tag pills at the HEAD
-    /// commit keep their style.
-    #[test]
-    fn head_pill_only_for_local_head_and_detached() {
-        let label = |kind, head| RefLabel {
-            text: "x".into(),
-            remotes: Vec::new(),
-            kind,
-            head,
-            checkout: None,
-        };
-        assert!(label(LabelKind::Local, true).is_head_pill());
-        assert!(label(LabelKind::DetachedHead, true).is_head_pill());
-        assert!(!label(LabelKind::Local, false).is_head_pill());
-        assert!(!label(LabelKind::Remote, false).is_head_pill());
-        assert!(!label(LabelKind::Tag, false).is_head_pill());
-        // The labels at a HEAD commit with a remote and a tag.
-        let reference = |name: &str, kind, is_head| git_core::Reference {
-            name: name.into(),
-            kind,
-            target: "c".into(),
-            is_head,
-            upstream: None,
-            ahead_behind: None,
-        };
-        let refs = [
-            reference("main", RefKind::LocalBranch, true),
-            reference("other/x", RefKind::RemoteBranch, false),
-            reference("v1", RefKind::Tag, false),
-        ];
-        let refs: Vec<&Reference> = refs.iter().collect();
-        let commit = Commit {
-            id: "c".into(),
-            parents: Vec::new(),
-            summary: String::new(),
-            body: String::new(),
-            author: String::new(),
-            email: String::new(),
-            author_time: 0,
-            commit_time: 0,
-            committer: String::new(),
-        };
-        let head = Head::Branch {
-            name: "main".into(),
-            target: "c".into(),
-        };
-        let labels = ref_labels(&refs, &head, &commit);
-        let heads: Vec<(LabelKind, bool)> =
-            labels.iter().map(|l| (l.kind, l.is_head_pill())).collect();
-        assert_eq!(
-            heads,
-            vec![
-                (LabelKind::Local, true),
-                (LabelKind::Remote, false),
-                (LabelKind::Tag, false)
-            ]
-        );
-        let detached = Head::Detached { target: "c".into() };
-        let labels = ref_labels(&refs[1..], &detached, &commit);
-        assert_eq!(labels[0].kind, LabelKind::DetachedHead);
-        assert!(labels[0].is_head_pill());
-        assert!(labels[1..].iter().all(|l| !l.is_head_pill()));
-    }
-
-    /// Finding #65: the HEAD pill's name is measured in bold, other pills
-    /// in the regular font.
-    #[test]
-    fn head_pill_width_is_measured_in_bold() {
-        use crate::overlay::{text_font, text_width_in, HEAD_PILL_FONT};
-        let label = |kind, head| RefLabel {
-            text: "feature/wide-name".into(),
-            remotes: Vec::new(),
-            kind,
-            head,
-            checkout: None,
-        };
-        let frame = 2.0 * PILL_PADDING + 2.0;
-        let bold = text_width_in("feature/wide-name", PILL_TEXT_SIZE, HEAD_PILL_FONT);
-        let regular = text_width_in("feature/wide-name", PILL_TEXT_SIZE, text_font());
-        assert_eq!(
-            pills_width(&[label(LabelKind::Local, true)]),
-            frame + bold + PILL_ICON_SIZE + PILL_SPACING
-        );
-        assert_eq!(
-            pills_width(&[label(LabelKind::DetachedHead, true)]),
-            frame + bold
-        );
-        assert_eq!(
-            pills_width(&[label(LabelKind::Local, false)]),
-            frame + regular
-        );
-        assert_eq!(
-            pills_width(&[label(LabelKind::Tag, false)]),
-            frame + regular
-        );
     }
 
     #[test]

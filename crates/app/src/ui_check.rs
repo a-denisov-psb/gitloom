@@ -5167,59 +5167,14 @@ mod tests {
         }
     }
 
-    /// Finding #65: the HEAD pill is as wide in the layout as the Branch /
-    /// Tag column measures it (bold name, check and remote icon): at the
-    /// optimal column width its name is not cut off.
-    #[test]
-    fn head_pill_fits_its_measured_width() {
-        use crate::graph_columns::ColumnId;
-        use crate::overlay::{text_width_in, HEAD_PILL_FONT};
-        let mut app = head_app(HeadAt::Branch);
-        app.panes.sidebar_visible = false;
-        drop(simulator(&app));
-        let view = app.tabs[0].view().unwrap();
-        let optimal = crate::ui::graph::optimal_column_width(view, ColumnId::Refs, SIZE.0);
-        app.tabs[0].view_mut().unwrap().column_widths.refs = optimal;
-        // Every "feature/login" text (the toolbar names the branch too);
-        // the pill is the one in the row of its commit.
-        let mut sim = simulator(&app);
-        let mut texts = Vec::new();
-        let _ = sim.find(
-            |candidate: iced_test::selector::Candidate<'_>| -> Option<()> {
-                if let iced_test::selector::Candidate::Text {
-                    bounds, content, ..
-                } = candidate
-                {
-                    texts.push((content.to_owned(), bounds));
-                }
-                None
-            },
-        );
-        let row = texts
-            .iter()
-            .find(|(content, _)| content == "Validate the login form")
-            .map(|(_, bounds)| *bounds)
-            .expect("HEAD row");
-        let bounds = texts
-            .iter()
-            .filter(|(content, _)| content == "feature/login")
-            .map(|(_, bounds)| *bounds)
-            .find(|b| (b.center_y() - row.center_y()).abs() < 2.0)
-            .expect("HEAD pill");
-        let needed = text_width_in("feature/login", 12.0, HEAD_PILL_FONT);
-        assert!(
-            (bounds.width - needed).abs() <= 0.5,
-            "layout {} != measured {needed}",
-            bounds.width
-        );
-    }
-
-    /// Finding #65 (planning update 27): the HEAD highlight in Dusk,
+    /// Finding #65 (planning updates 27 and 28): the HEAD halo in Dusk,
     /// Studio Dark, Light and Sepia: HEAD with initials, with an avatar, a
     /// merge commit as HEAD, a detached HEAD, the HEAD row selected and
-    /// hovered, a narrow Graph column; plus an overview in the format of
-    /// the README screenshot. Writes `target/ui-snapshots/head-highlight/`
-    /// (not committed).
+    /// hovered, a narrow Graph column; a close-up of the HEAD node with
+    /// the neighbouring line at 3× (`closeup-<theme>.png`, ring and line
+    /// widths comparable); plus an overview in the format of the README
+    /// screenshot. Writes `target/ui-snapshots/head-highlight/` (not
+    /// committed).
     #[test]
     #[ignore = "renders the UI; run with --ignored"]
     fn head_highlight_screenshots() {
@@ -5261,6 +5216,36 @@ mod tests {
             narrow.tabs[0].view_mut().unwrap().column_widths.graph =
                 Some(crate::ui::MIN_GRAPH_WIDTH);
             shot(&mut narrow, "narrow", None);
+            // Close-up: the HEAD row and its neighbours at 3×, cut from
+            // the graph column left of the message.
+            let mut closeup = head_app(HeadAt::Branch);
+            closeup.settings.appearance.theme = theme.clone();
+            let message = {
+                let mut sim = Simulator::with_size(settings(), window, closeup.view());
+                let row = sim
+                    .find("Validate the login form")
+                    .unwrap_or_else(|e| panic!("HEAD row: {e}"));
+                iced_test::selector::Bounded::bounds(&row)
+            };
+            let scale = 3.0;
+            let full = dir.join(format!("closeup-{id}-full.png"));
+            render_png(&closeup, &full, scale, window, None);
+            let pixmap = resvg::tiny_skia::Pixmap::load_png(&full).expect("close-up");
+            let left = ((message.x - 90.0) * scale).round() as i32;
+            let top = ((message.center_y() - 45.0) * scale).round() as i32;
+            let rect = resvg::tiny_skia::IntRect::from_xywh(
+                left,
+                top,
+                (90.0 * scale) as u32,
+                (90.0 * scale) as u32,
+            )
+            .expect("close-up rect");
+            pixmap
+                .clone_rect(rect)
+                .expect("close-up crop")
+                .save_png(dir.join(format!("closeup-{id}.png")))
+                .expect("write close-up");
+            let _ = std::fs::remove_file(&full);
         }
         let repo = tempfile::tempdir().unwrap();
         let app = readme_app(repo.path());

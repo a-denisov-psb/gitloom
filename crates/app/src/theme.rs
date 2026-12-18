@@ -809,45 +809,6 @@ pub fn ref_pill(
     }
 }
 
-/// Near-black text candidate of a HEAD pill (finding #65, ADR-065):
-/// #050505. With it white or near-black reaches 4.5:1 on any opaque fill
-/// (4.51:1 on the worst mid gray). Measured with the built-in themes
-/// (2026-12-18): from #080808 on the text misses 4.5:1 on Sepia's Git
-/// flow gray, where white has 4.45:1 only.
-pub const HEAD_PILL_DARK: Color = Color::from_rgb(5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0);
-
-/// Lowest contrast of the HEAD pill text on its fill (finding #65).
-pub const HEAD_PILL_CONTRAST: f32 = 4.5;
-
-/// Text (and check icon) color of a HEAD pill filled with `fill`: white or
-/// [`HEAD_PILL_DARK`], whichever has more contrast on it.
-pub fn head_pill_text(fill: Color) -> Color {
-    if contrast(HEAD_PILL_DARK, fill) > contrast(Color::WHITE, fill) {
-        HEAD_PILL_DARK
-    } else {
-        Color::WHITE
-    }
-}
-
-/// Pill of the checked-out branch or a detached HEAD in the graph and the
-/// previews (finding #65, ADR-065): solid in the pill color of the ref
-/// ([`ref_pill_color`]: the lane color of its row, without one the
-/// accent), the text white or near-black ([`head_pill_text`]). The text
-/// is bold (`overlay::HEAD_PILL_FONT`, set where it is drawn). Context
-/// menus keep [`ref_pill`].
-pub fn head_pill(kind: RefKind, lane: Option<u32>) -> impl Fn(&Theme) -> container::Style {
-    move |theme| {
-        let p = palette(theme);
-        let color = ref_pill_color(&p, kind, true, lane);
-        container::Style {
-            background: Some(Background::Color(color)),
-            border: Border::default().rounded(3).width(1).color(color),
-            text_color: Some(head_pill_text(color)),
-            ..container::Style::default()
-        }
-    }
-}
-
 /// Lowest contrast of the HEAD halo on the graph and on the selected or
 /// hovered row (finding #65).
 pub const HEAD_HALO_CONTRAST: f32 = 3.0;
@@ -1449,31 +1410,6 @@ mod tests {
             .collect()
     }
 
-    /// Finding #65: in every built-in theme the HEAD pill text has 4.5:1
-    /// on every lane color, Git flow color and the fallback (accent).
-    #[test]
-    fn head_pill_text_reaches_four_and_a_half() {
-        for def in crate::themes::all() {
-            let p = &def.palette;
-            let mut fills: Vec<(String, Color)> = head_lanes(p)
-                .into_iter()
-                .map(|(what, lane)| (what, lane_color(p, lane)))
-                .collect();
-            fills.push((
-                "fallback".into(),
-                ref_pill_color(p, RefKind::LocalBranch, true, None),
-            ));
-            for (what, fill) in fills {
-                let ratio = contrast(head_pill_text(fill), fill);
-                assert!(
-                    ratio >= HEAD_PILL_CONTRAST,
-                    "{} {what}: {ratio:.2}",
-                    def.name
-                );
-            }
-        }
-    }
-
     /// Finding #65: in every built-in theme the HEAD halo has 3:1 on the
     /// graph background, the selected and the hovered row.
     #[test]
@@ -1502,25 +1438,6 @@ mod tests {
             })
             .expect("a readable lane");
         assert_eq!(head_halo_color(p, readable), lane_color(p, readable));
-    }
-
-    /// Finding #65: the HEAD pill is solid in the pill color with its
-    /// frame in the same color; the normal pill keeps its light fill.
-    #[test]
-    fn head_pill_is_solid_in_the_lane_color() {
-        let p = palette(&Theme::Dark);
-        let flow = git_graph::flow::FLOW_COLOR_BASE;
-        for lane in [Some(0), Some(4), Some(flow + 3), None] {
-            let style = head_pill(RefKind::LocalBranch, lane)(&Theme::Dark);
-            let color = ref_pill_color(&p, RefKind::LocalBranch, true, lane);
-            assert_eq!(style.background, Some(Background::Color(color)));
-            assert_eq!(style.border.color, color);
-            assert_eq!(style.text_color, Some(head_pill_text(color)));
-            let normal = ref_pill(RefKind::LocalBranch, true, lane)(&Theme::Dark);
-            assert_ne!(normal.background, style.background);
-        }
-        assert_eq!(head_pill_text(Color::BLACK), Color::WHITE);
-        assert_eq!(head_pill_text(Color::WHITE), HEAD_PILL_DARK);
     }
 
     /// Finding #64: pills take the lane color of their row; tags stay

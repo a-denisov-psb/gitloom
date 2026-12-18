@@ -662,11 +662,6 @@ const DRAWN_FONT: iced::Font = iced::Font::DEFAULT;
 #[cfg(test)]
 const DRAWN_FONT: iced::Font = iced::Font::with_name("Fira Sans");
 
-/// The font texts are drawn in when they set none (see `DRAWN_FONT`).
-pub fn text_font() -> iced::Font {
-    DRAWN_FONT
-}
-
 /// Width of `text` at `size` in the default font, measured with the font
 /// system the renderer uses (so it is exact on every platform).
 pub fn text_width(text: &str, size: f32) -> f32 {
@@ -714,15 +709,6 @@ pub const SAMPLE_LANES: (u32, u32) = (2, 0);
 /// semibold.
 pub const MENU_REF_FONT: iced::Font = iced::Font {
     weight: iced::font::Weight::Semibold,
-    ..DRAWN_FONT
-};
-
-/// Font of the name in the pill of the checked-out branch or a detached
-/// HEAD in the graph (finding #65, ADR-065): the default font, bold. A
-/// font without a bold face falls back to the next heavier, then the next
-/// lighter weight (semibold) by the font system's weight matching.
-pub const HEAD_PILL_FONT: iced::Font = iced::Font {
-    weight: iced::font::Weight::Bold,
     ..DRAWN_FONT
 };
 

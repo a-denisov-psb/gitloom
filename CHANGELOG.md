@@ -6,7 +6,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Added
 
-- The checked-out branch is easy to find in the graph: its pill is solid in the lane color with bold text, and its commit (also a merge or a detached HEAD) has a halo ring in the same color.
+- The commit of the checked-out branch (also a merge or a detached HEAD) has a halo ring in its lane color, as wide as the branch lines, so it is easy to find in the graph.
 - Preferences → Appearance → **Names in context menus**: branch, remote branch and tag names inside menu entries can be Plain, Colored (bold, in the lane color of the branch; the default) or Pills (framed, like in the graph).
 - **Folder** in the toolbar (between Editor and the gear) opens the repository in your file manager, like Alt+O.
 - A Git lock file left behind by a crashed program no longer has to be deleted by hand: the "… failed" dialog shows the lock file's path and age and offers **Delete lock & retry**, which deletes the file and runs the same operation again. The button is disabled, with the reason as tooltip, while any Git process is running (named with its PID) or Gitloom is still busy in that repository; only `*.lock` files inside the repository's `.git` folder are ever deleted. If the file cannot be deleted (for example because another program holds it open), a message says why and the dialog stays open.
