@@ -7387,6 +7387,7 @@ impl App {
                             enabled: false,
                             message: Box::new(Message::FlowLayoutSet(true)),
                             hint: Some(reason),
+                            look: Default::default(),
                         },
                     });
                 }
@@ -7673,6 +7674,7 @@ impl App {
                                 enabled: (writable || !writes) && !option.current,
                                 message: Box::new(Message::IdentityChosen(option.choice)),
                                 hint: None,
+                                look: Default::default(),
                             }
                         })
                         .collect();
@@ -8969,6 +8971,7 @@ impl App {
                             enabled: !deletion,
                             message: Box::new(Message::BlameAt(index)),
                             hint: deletion.then(|| "The file is deleted in this commit".to_owned()),
+                            look: Default::default(),
                         },
                         MenuEntry::item("Show in graph", Message::FileHistoryShowInGraph),
                         commit_editor_entry(&self.editor_command(), entry_file, false),
@@ -9539,6 +9542,7 @@ impl App {
                         shortcut: Shortcut::FetchAll.shortcut_text(),
                         enabled: writable,
                         message: Box::new(Message::FetchAll),
+                        look: Default::default(),
                     },
                     MenuEntry::Separator,
                 ];
@@ -9550,6 +9554,7 @@ impl App {
                         shortcut: None,
                         enabled: writable,
                         message: Box::new(Message::Pull(Some(mode))),
+                        look: Default::default(),
                     });
                 }
                 self.context_menu = Some(self.menu(position, entries));
@@ -9796,6 +9801,7 @@ impl App {
                             enabled: block.is_none(),
                             hint: block,
                             message: Box::new(Message::FlowFinishRequested(name.clone())),
+                            look: Default::default(),
                         });
                     }
                     if !kinds.is_empty() {
@@ -9806,6 +9812,7 @@ impl App {
                             shortcut: None,
                             enabled: writable,
                             message: Box::new(Message::FlowStartRequested(kind)),
+                            look: Default::default(),
                         }));
                     }
                 }
@@ -10810,6 +10817,7 @@ impl App {
                     enabled: true,
                     hint: None,
                     message: Box::new(Message::EditAuthorChosen(None)),
+                    look: Default::default(),
                 }];
                 for identity in author_choices(&view.snapshot.identity, &self.settings.identities.list)
                 {
@@ -10820,6 +10828,7 @@ impl App {
                         enabled: true,
                         hint: None,
                         message: Box::new(Message::EditAuthorChosen(Some(identity))),
+                        look: Default::default(),
                     });
                 }
                 entries.push(MenuEntry::Separator);
@@ -11226,6 +11235,7 @@ impl App {
                         shortcut: None,
                         enabled: writable,
                         message: Box::new(Message::FlowStartRequested(kind)),
+                        look: Default::default(),
                     })
                     .collect();
                 self.context_menu = Some(self.menu(position, entries));
@@ -12185,6 +12195,7 @@ impl App {
                         shortcut: None,
                         enabled: prompt_block.is_none(),
                         message: Box::new(Message::CopyPromptRequested),
+                        look: Default::default(),
                     },
                     MenuEntry::Item {
                         hint: None,
@@ -12192,6 +12203,7 @@ impl App {
                         shortcut: None,
                         enabled: writable && staged,
                         message: Box::new(Message::UnstageAll),
+                        look: Default::default(),
                     },
                 ];
                 self.context_menu = Some(self.menu(position, entries));
@@ -14153,6 +14165,7 @@ pub fn editor_entry(editor_command: &str, path: &str, deleted: bool) -> MenuEntr
         enabled: reason.is_none(),
         message: Box::new(Message::OpenInEditor(Some(path.to_owned()))),
         hint: reason,
+        look: Default::default(),
     }
 }
 
@@ -14184,6 +14197,7 @@ pub fn commit_editor_entry(
         enabled: reason.is_none(),
         message: Box::new(message),
         hint: reason.map(str::to_owned),
+        look: Default::default(),
     }
 }
 

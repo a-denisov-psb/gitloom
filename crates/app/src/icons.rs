@@ -92,10 +92,17 @@ pub enum Icon {
     Trash,
     /// Built-in theme (read only, M17-02).
     Lock,
+    /// Context menu actions (finding #64): checkout, rebase,
+    /// fast-forward, cherry-pick, revert.
+    Checkout,
+    Rebase,
+    FastForward,
+    CherryPick,
+    Revert,
 }
 
 impl Icon {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 64] = [
         Self::Undo,
         Self::Redo,
         Self::Pull,
@@ -155,6 +162,11 @@ impl Icon {
         Self::Maximize,
         Self::Trash,
         Self::Lock,
+        Self::Checkout,
+        Self::Rebase,
+        Self::FastForward,
+        Self::CherryPick,
+        Self::Revert,
     ];
 
     /// SVG source of the icon.
@@ -225,6 +237,11 @@ impl Icon {
             Self::Maximize => lucide!("maximize-2"),
             Self::Trash => lucide!("trash-2"),
             Self::Lock => lucide!("lock"),
+            Self::Checkout => lucide!("log-in"),
+            Self::Rebase => lucide!("git-pull-request-arrow"),
+            Self::FastForward => lucide!("fast-forward"),
+            Self::CherryPick => lucide!("cherry"),
+            Self::Revert => lucide!("rotate-ccw"),
         }
     }
 

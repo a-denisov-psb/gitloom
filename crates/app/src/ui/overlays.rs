@@ -2,14 +2,15 @@
 
 use iced::widget::{
     button, column, container, mouse_area, opaque, pick_list, row, scrollable, space, text,
-    text_input, Column,
+    text_input, Column, Row,
 };
 use iced::{Element, Fill, Font, Length, Padding};
 
 use crate::app::Message;
 use crate::overlay::{
-    ButtonKind, ContextMenu, FieldKind, Form, MenuEntry, Modal, MENU_ITEM_HEIGHT, MENU_LABEL_SIZE,
-    MENU_SHORTCUT_SIZE,
+    drawn_parts, ButtonKind, ContextMenu, FieldKind, Form, ItemLook, LabelPart, MenuEntry, Modal,
+    PillKind, RefPart, Tone, MENU_ICON_GAP, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_SIZE,
+    MENU_PART_GAP, MENU_SHORTCUT_SIZE,
 };
 use crate::theme;
 use crate::ui::muted;
@@ -681,8 +682,66 @@ pub fn message_dialog(dialog: &crate::overlay::MessageDialog) -> Element<'_, Mes
     )
 }
 
+/// Label of a menu item: plain text, or text and ref pills (finding #64).
+fn menu_label<'a>(label: &'a str, look: &'a ItemLook, enabled: bool) -> Element<'a, Message> {
+    if look.parts.is_empty() {
+        return text(label)
+            .size(MENU_LABEL_SIZE)
+            .wrapping(text::Wrapping::None)
+            .into();
+    }
+    let parts = drawn_parts(&look.parts).map(|part| match part {
+        LabelPart::Text(t) => text(t.trim())
+            .size(MENU_LABEL_SIZE)
+            .wrapping(text::Wrapping::None)
+            .into(),
+        LabelPart::Ref(part) => menu_pill(part, enabled),
+    });
+    Row::with_children(parts)
+        .spacing(MENU_PART_GAP)
+        .align_y(iced::Center)
+        .into()
+}
+
+/// A ref pill in a menu label: the graph's pill, a little smaller.
+fn menu_pill(part: &RefPart, enabled: bool) -> Element<'_, Message> {
+    use crate::icons::{tinted, Icon};
+    let mut content = row![]
+        .spacing(crate::overlay::MENU_PILL_SPACING)
+        .align_y(iced::Center);
+    if part.look.head && part.kind == PillKind::Local {
+        content = content.push(tinted(
+            Icon::Check,
+            crate::overlay::MENU_PILL_ICON_SIZE,
+            |p| p.text,
+        ));
+    }
+    content = content.push(
+        text(&part.name)
+            .size(crate::overlay::MENU_PILL_TEXT_SIZE)
+            .wrapping(text::Wrapping::None),
+    );
+    if part.look.remote {
+        content = content.push(tinted(
+            Icon::Cloud,
+            crate::overlay::MENU_PILL_REMOTE_SIZE,
+            |p| p.text_muted,
+        ));
+    }
+    container(content)
+        .padding([0.0, crate::overlay::MENU_PILL_PADDING])
+        .style(theme::menu_pill(
+            part.kind.ref_kind(),
+            part.look.head,
+            part.look.lane,
+            enabled,
+        ))
+        .into()
+}
+
 pub fn context_menu(menu: &ContextMenu, window: iced::Size) -> Element<'_, Message> {
     let origin = menu.origin(window);
+    let icons = crate::overlay::icon_column(&menu.entries);
     let entries = Column::with_children(menu.entries.iter().enumerate().map(|(index, entry)| {
         match entry {
             MenuEntry::Check { label, checked, .. } => {
@@ -726,17 +785,29 @@ pub fn context_menu(menu: &ContextMenu, window: iced::Size) -> Element<'_, Messa
                 shortcut,
                 enabled,
                 hint,
+                look,
                 ..
             } => {
+                let enabled = *enabled;
+                let danger = look.tone == Tone::Danger;
                 // Items never wrap: a wrapped label would overlap the next item.
-                let mut line = row![
-                    text(label)
-                        .size(MENU_LABEL_SIZE)
-                        .wrapping(text::Wrapping::None),
-                    space::horizontal()
-                ];
+                let mut line = row![menu_label(label, look, enabled), space::horizontal()];
                 if let Some(shortcut) = shortcut {
                     line = line.push(muted(shortcut).size(MENU_SHORTCUT_SIZE));
+                }
+                // The icon column (finding #64): reserved in every item
+                // when one item of the menu has an icon.
+                if icons > 0.0 {
+                    let icon: Element<'_, Message> = match look.icon {
+                        Some(icon) => crate::icons::colored(icon, MENU_ICON_SIZE, move |theme| {
+                            theme::menu_icon_color(&theme::palette(theme), danger, enabled)
+                        })
+                        .into(),
+                        None => space::horizontal().width(MENU_ICON_SIZE).into(),
+                    };
+                    line = line
+                        .push(space::horizontal().width(MENU_ICON_GAP))
+                        .push(icon);
                 }
                 let highlighted = menu.highlighted == Some(index);
                 let item = button(line.align_y(iced::Center))
@@ -751,7 +822,11 @@ pub fn context_menu(menu: &ContextMenu, window: iced::Size) -> Element<'_, Messa
                         } else {
                             status
                         };
-                        theme::menu_item(theme, status)
+                        if danger {
+                            theme::menu_item_danger(theme, status)
+                        } else {
+                            theme::menu_item(theme, status)
+                        }
                     });
                 match hint {
                     Some(hint) => crate::ui::panel::with_tooltip_text(item.into(), hint.clone()),

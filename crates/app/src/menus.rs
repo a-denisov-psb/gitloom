@@ -23,6 +23,7 @@ fn visibility_entries(
             kind,
         }),
         hint: is_head.then(|| "Checked-out branch".to_owned()),
+        look: Default::default(),
     };
     let solo = action(
         if soloed { "Unsolo" } else { "Solo" },
@@ -55,6 +56,7 @@ fn action(label: &str, enabled: bool, message: Message) -> MenuEntry {
         enabled,
         message: Box::new(message),
         hint: None,
+        look: Default::default(),
     }
 }
 
@@ -124,6 +126,7 @@ pub fn commit(
                 enabled,
                 hint: author.block.filter(|_| writable),
                 message: Box::new(Message::ChangeAuthorStart(author.ids)),
+                look: Default::default(),
             },
         );
     }
@@ -365,6 +368,7 @@ pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
             enabled: writable && !is_head,
             message: Box::new(Message::DeleteBranch(name.into())),
             hint: is_head.then(|| "Checked-out branch".to_owned()),
+            look: Default::default(),
         },
         MenuEntry::Separator,
         action(
@@ -526,6 +530,7 @@ fn needs_checkout(label: &str, enabled: bool, branch: &str, message: Message) ->
         enabled: false,
         message: Box::new(message),
         hint: Some(format!("Check out {branch} first")),
+        look: Default::default(),
     }
 }
 
@@ -700,6 +705,7 @@ pub fn remote(name: &str, facts: &RemoteFacts) -> Vec<MenuEntry> {
             enabled: false,
             message: Box::new(message),
             hint: Some(scope.hint().into()),
+            look: Default::default(),
         },
         None => action(label, writable, message),
     };
@@ -897,6 +903,7 @@ fn item_with_hint(label: &str, reason: Option<&str>, message: Message) -> MenuEn
         enabled: reason.is_none(),
         message: Box::new(message),
         hint: reason.map(str::to_owned),
+        look: Default::default(),
     }
 }
 
@@ -922,6 +929,7 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
         enabled: writable,
         message: Box::new(message),
         hint: None,
+        look: Default::default(),
     };
     let mut entries = Vec::new();
     match area {

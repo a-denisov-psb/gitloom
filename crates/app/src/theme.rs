@@ -1216,6 +1216,54 @@ pub fn menu_item(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Menu item in the danger tone (finding #64): label and icon in the
+/// danger color, dimmed like other disabled items when disabled.
+pub fn menu_item_danger(theme: &Theme, status: button::Status) -> button::Style {
+    let p = palette(theme);
+    match status {
+        button::Status::Hovered | button::Status::Pressed => {
+            button_style(Some(p.bg_selected), p.danger)
+        }
+        button::Status::Disabled => button_style(None, p.danger.scale_alpha(0.6)),
+        button::Status::Active => button_style(None, p.danger),
+    }
+}
+
+/// Color of a menu item's icon (finding #64): muted like the app's other
+/// icons, the danger color in the danger tone; dimmed like the label of
+/// a disabled item.
+pub fn menu_icon_color(p: &ThemePalette, danger: bool, enabled: bool) -> Color {
+    let color = if danger { p.danger } else { p.text_muted };
+    if enabled {
+        color
+    } else {
+        color.scale_alpha(0.6)
+    }
+}
+
+/// Ref pill inside a menu label (finding #64): the graph's pill style; in
+/// a disabled item frame, fill and text are dimmed like its label.
+pub fn menu_pill(
+    kind: RefKind,
+    is_head: bool,
+    lane: Option<u32>,
+    enabled: bool,
+) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let style = ref_pill(kind, is_head, lane)(theme);
+        if enabled {
+            return style;
+        }
+        let p = palette(theme);
+        container::Style {
+            background: style.background.map(|b| b.scale_alpha(0.6)),
+            border: style.border.color(style.border.color.scale_alpha(0.6)),
+            text_color: Some(p.text_muted.scale_alpha(0.6)),
+            ..style
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

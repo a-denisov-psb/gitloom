@@ -375,9 +375,111 @@ impl MessageDialog {
     }
 }
 
+/// Kind of a ref name drawn as a pill in a menu label (finding #64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // Used by the ref menus (next commit).
+pub enum PillKind {
+    Local,
+    Remote,
+    Tag,
+    /// `HEAD` of a detached HEAD.
+    Head,
+}
+
+impl PillKind {
+    /// Ref kind whose pill style it uses (the detached HEAD looks like the
+    /// checked-out branch, as in the graph).
+    pub fn ref_kind(self) -> git_core::RefKind {
+        match self {
+            Self::Local | Self::Head => git_core::RefKind::LocalBranch,
+            Self::Remote => git_core::RefKind::RemoteBranch,
+            Self::Tag => git_core::RefKind::Tag,
+        }
+    }
+}
+
+/// How a ref pill looks, from the graph (see
+/// [`crate::snapshot::RepoSnapshot::pill_look`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PillLook {
+    /// Lane color id of the row of the ref's commit; `None`: the ref has
+    /// no row (hidden, not loaded) and the pill takes its kind's color.
+    pub lane: Option<u32>,
+    /// The checked-out branch (check icon) or the detached HEAD.
+    pub head: bool,
+    /// A local branch combined with same-named remote branches on its
+    /// commit, like its graph pill (cloud icon).
+    pub remote: bool,
+}
+
+/// A ref name inside a menu label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefPart {
+    pub name: String,
+    pub kind: PillKind,
+    pub look: PillLook,
+}
+
+/// Part of a rich menu label: plain text or a ref pill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // Used by the ref menus (next commit).
+pub enum LabelPart {
+    Text(String),
+    Ref(RefPart),
+}
+
+#[allow(dead_code)] // Used by the ref menus (next commit).
+impl LabelPart {
+    /// Text part.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text(text.into())
+    }
+
+    /// Ref pill of `name`; its look is filled in by [`resolve_pills`].
+    pub fn pill(name: impl Into<String>, kind: PillKind) -> Self {
+        Self::Ref(RefPart {
+            name: name.into(),
+            kind,
+            look: PillLook::default(),
+        })
+    }
+}
+
+/// Plain text of a rich label: the parts as one string.
+pub fn plain_label(parts: &[LabelPart]) -> String {
+    parts
+        .iter()
+        .map(|part| match part {
+            LabelPart::Text(text) => text.as_str(),
+            LabelPart::Ref(part) => part.name.as_str(),
+        })
+        .collect()
+}
+
+/// Color of a menu item's label and icon (finding #64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tone {
+    #[default]
+    Normal,
+    /// Reset, delete, drop stash, discard: the danger color.
+    Danger,
+}
+
+/// Presentation of a menu item (finding #64, ADR-064).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemLook {
+    /// Label with ref pills; empty: the plain label.
+    pub parts: Vec<LabelPart>,
+    /// Icon on the right of the item.
+    pub icon: Option<crate::icons::Icon>,
+    pub tone: Tone,
+}
+
 #[derive(Debug, Clone)]
 pub enum MenuEntry {
     Item {
+        /// Plain text of the label (also of a rich label, see
+        /// [`ItemLook::parts`]).
         label: String,
         /// Shortcut hint shown on the right, e.g. "S".
         shortcut: Option<String>,
@@ -385,6 +487,8 @@ pub enum MenuEntry {
         message: Box<Message>,
         /// Tooltip, e.g. "Not available yet" on disabled future actions.
         hint: Option<String>,
+        /// Pills, icon and tone (finding #64).
+        look: ItemLook,
     },
     /// Item with a check mark in front when `checked` (M11-03).
     Check {
@@ -395,6 +499,7 @@ pub enum MenuEntry {
     Separator,
 }
 
+#[allow(dead_code)] // Used by the ref menus (next commit).
 impl MenuEntry {
     pub fn check(label: impl Into<String>, checked: bool, message: Message) -> Self {
         Self::Check {
@@ -411,6 +516,73 @@ impl MenuEntry {
             enabled: true,
             message: Box::new(message),
             hint: None,
+            look: ItemLook::default(),
+        }
+    }
+
+    /// Plain text of the label (`None` for a separator).
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Self::Item { label, .. } | Self::Check { label, .. } => Some(label),
+            Self::Separator => None,
+        }
+    }
+
+    /// Look of an item (`None` for checks and separators).
+    pub fn look(&self) -> Option<&ItemLook> {
+        match self {
+            Self::Item { look, .. } => Some(look),
+            _ => None,
+        }
+    }
+
+    fn look_mut(&mut self) -> Option<&mut ItemLook> {
+        match self {
+            Self::Item { look, .. } => Some(look),
+            _ => None,
+        }
+    }
+
+    /// The item with `parts` as its label (the plain label follows them).
+    #[must_use]
+    pub fn with_parts(mut self, parts: Vec<LabelPart>) -> Self {
+        if let Self::Item { label, look, .. } = &mut self {
+            *label = plain_label(&parts);
+            look.parts = parts;
+        }
+        self
+    }
+
+    /// The item with `icon` on the right.
+    #[must_use]
+    pub fn with_icon(mut self, icon: crate::icons::Icon) -> Self {
+        if let Some(look) = self.look_mut() {
+            look.icon = Some(icon);
+        }
+        self
+    }
+
+    /// The item in the danger color.
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        if let Some(look) = self.look_mut() {
+            look.tone = Tone::Danger;
+        }
+        self
+    }
+}
+
+/// Fills in the look of every ref pill of `entries` with `lookup` (the
+/// graph's lane colors, finding #64).
+#[allow(dead_code)] // Used by the ref menus (next commit).
+pub fn resolve_pills(entries: &mut [MenuEntry], lookup: impl Fn(&str, PillKind) -> PillLook) {
+    for entry in entries {
+        if let Some(look) = entry.look_mut() {
+            for part in &mut look.parts {
+                if let LabelPart::Ref(part) = part {
+                    part.look = lookup(&part.name, part.kind);
+                }
+            }
         }
     }
 }
@@ -473,24 +645,100 @@ pub fn text_width_in(text: &str, size: f32, font: iced::Font) -> f32 {
     paragraph.min_bounds().width
 }
 
-/// Room an item needs: label, and shortcut with its gap.
-fn item_width(label: &str, shortcut: Option<&str>) -> f32 {
+/// Text size, horizontal padding, icon sizes and gaps of a ref pill in a
+/// menu label (finding #64): a little smaller than in the graph.
+pub const MENU_PILL_TEXT_SIZE: f32 = 12.0;
+pub const MENU_PILL_PADDING: f32 = 4.0;
+pub const MENU_PILL_ICON_SIZE: f32 = 11.0;
+pub const MENU_PILL_REMOTE_SIZE: f32 = 12.0;
+pub const MENU_PILL_SPACING: f32 = 3.0;
+/// Gap between the parts of a rich label (text parts are drawn trimmed).
+pub const MENU_PART_GAP: f32 = 4.0;
+/// Icon on the right of an item and the gap before it.
+pub const MENU_ICON_SIZE: f32 = 14.0;
+pub const MENU_ICON_GAP: f32 = 12.0;
+
+/// Width of a pill for `part`: text, padding, the 1 px frame, and the
+/// check and cloud icons.
+pub fn pill_width(part: &RefPart) -> f32 {
+    let mut width = text_width(&part.name, MENU_PILL_TEXT_SIZE) + 2.0 * MENU_PILL_PADDING + 2.0;
+    if part.look.head && part.kind == PillKind::Local {
+        width += MENU_PILL_ICON_SIZE + MENU_PILL_SPACING;
+    }
+    if part.look.remote {
+        width += MENU_PILL_REMOTE_SIZE + MENU_PILL_SPACING;
+    }
+    width
+}
+
+/// Text parts are drawn trimmed; empty ones not at all.
+pub fn drawn_parts(parts: &[LabelPart]) -> impl Iterator<Item = &LabelPart> {
+    parts
+        .iter()
+        .filter(|part| !matches!(part, LabelPart::Text(t) if t.trim().is_empty()))
+}
+
+/// Width of a rich label as the view draws it.
+fn parts_width(parts: &[LabelPart]) -> f32 {
+    let mut count: usize = 0;
+    let width: f32 = drawn_parts(parts)
+        .map(|part| {
+            count += 1;
+            match part {
+                LabelPart::Text(text) => text_width(text.trim(), MENU_LABEL_SIZE),
+                LabelPart::Ref(part) => pill_width(part),
+            }
+        })
+        .sum();
+    width + MENU_PART_GAP * count.saturating_sub(1) as f32
+}
+
+/// Width of an item's label: plain or rich.
+fn label_width(label: &str, look: &ItemLook) -> f32 {
+    if look.parts.is_empty() {
+        text_width(label, MENU_LABEL_SIZE)
+    } else {
+        parts_width(&look.parts)
+    }
+}
+
+/// Room of the icon column: reserved in every item of a menu in which
+/// one item has an icon, so labels, shortcuts and icons line up.
+pub fn icon_column(entries: &[MenuEntry]) -> f32 {
+    let any = entries
+        .iter()
+        .any(|entry| entry.look().is_some_and(|look| look.icon.is_some()));
+    if any {
+        MENU_ICON_SIZE + MENU_ICON_GAP
+    } else {
+        0.0
+    }
+}
+
+/// Room an item needs: label, shortcut with its gap, and the icon column.
+fn item_width(label: &str, look: &ItemLook, shortcut: Option<&str>, icons: f32) -> f32 {
     let shortcut = shortcut.map_or(0.0, |s| {
         text_width(s, MENU_SHORTCUT_SIZE) + MENU_SHORTCUT_GAP
     });
-    text_width(label, MENU_LABEL_SIZE) + shortcut + MENU_ITEM_CHROME
+    label_width(label, look) + shortcut + icons + MENU_ITEM_CHROME
 }
 
 /// Width of a menu with `entries`: the widest item, between
 /// [`MENU_MIN_WIDTH`] and [`MENU_MAX_WIDTH`].
 pub fn menu_width(entries: &[MenuEntry]) -> f32 {
+    let icons = icon_column(entries);
     entries
         .iter()
         .filter_map(|entry| match entry {
             MenuEntry::Item {
-                label, shortcut, ..
-            } => Some(item_width(label, shortcut.as_deref())),
-            MenuEntry::Check { label, .. } => Some(item_width(label, None) + MENU_CHECK_WIDTH),
+                label,
+                shortcut,
+                look,
+                ..
+            } => Some(item_width(label, look, shortcut.as_deref(), icons)),
+            MenuEntry::Check { label, .. } => {
+                Some(item_width(label, &ItemLook::default(), None, icons) + MENU_CHECK_WIDTH)
+            }
             MenuEntry::Separator => None,
         })
         .fold(MENU_MIN_WIDTH, f32::max)
@@ -498,18 +746,15 @@ pub fn menu_width(entries: &[MenuEntry]) -> f32 {
         .min(MENU_MAX_WIDTH)
 }
 
-/// Shortens `label` with "…" until its item fits `width`.
-fn fit_label(label: &str, shortcut: Option<&str>, width: f32) -> String {
-    if item_width(label, shortcut) <= width {
-        return label.to_owned();
-    }
-    let chars: Vec<char> = label.chars().collect();
-    // Longest prefix that fits (binary search over the char count).
+/// Longest prefix of `text` plus "…" that `fits` (binary search over the
+/// char count); just "…" if none does.
+fn shorten(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    let chars: Vec<char> = text.chars().collect();
     let (mut low, mut high) = (0, chars.len());
     while low < high {
         let mid = (low + high).div_ceil(2);
         let candidate: String = chars[..mid].iter().collect::<String>() + "…";
-        if item_width(&candidate, shortcut) <= width {
+        if fits(&candidate) {
             low = mid;
         } else {
             high = mid - 1;
@@ -523,27 +768,148 @@ fn fit_label(label: &str, shortcut: Option<&str>, width: f32) -> String {
         + "…"
 }
 
+/// Shortens `label` with "…" until its item fits `width`.
+fn fit_label(label: &str, shortcut: Option<&str>, icons: f32, width: f32) -> String {
+    let plain = ItemLook::default();
+    if item_width(label, &plain, shortcut, icons) <= width {
+        return label.to_owned();
+    }
+    shorten(label, |candidate| {
+        item_width(candidate, &plain, shortcut, icons) <= width
+    })
+}
+
+/// `part` (trimmed text or pill) shortened with "…" so that it fits after
+/// `kept`; `None` if not even "…" of it does.
+fn shortened_part(
+    kept: &[LabelPart],
+    part: &LabelPart,
+    fits: &impl Fn(&[LabelPart]) -> bool,
+) -> Option<LabelPart> {
+    let make = |candidate: &str| match part {
+        LabelPart::Text(_) => LabelPart::Text(candidate.to_owned()),
+        LabelPart::Ref(r) => LabelPart::Ref(RefPart {
+            name: candidate.to_owned(),
+            ..r.clone()
+        }),
+    };
+    let text = match part {
+        LabelPart::Text(text) => text.trim(),
+        LabelPart::Ref(r) => r.name.as_str(),
+    };
+    let fits_after = |candidate: &str| {
+        let mut with = kept.to_vec();
+        with.push(make(candidate));
+        fits(&with)
+    };
+    let candidate = shorten(text, fits_after);
+    (candidate != "…" || fits_after("…")).then(|| make(&candidate))
+}
+
+/// Shortens a rich label until its item fits `width`: the parts that fit
+/// stay, the first one that does not ends in "…" (a pill keeps its frame
+/// and never wraps), the rest is left out.
+fn fit_parts(
+    parts: &[LabelPart],
+    shortcut: Option<&str>,
+    icons: f32,
+    width: f32,
+) -> Vec<LabelPart> {
+    let fits = |parts: &[LabelPart]| {
+        let look = ItemLook {
+            parts: parts.to_vec(),
+            ..ItemLook::default()
+        };
+        item_width("", &look, shortcut, icons) <= width
+    };
+    if fits(parts) {
+        return parts.to_vec();
+    }
+    let mut kept: Vec<LabelPart> = Vec::new();
+    for part in drawn_parts(parts) {
+        let part = match part {
+            LabelPart::Text(text) => LabelPart::text(text.trim()),
+            LabelPart::Ref(_) => part.clone(),
+        };
+        let part = &part;
+        let mut with = kept.clone();
+        with.push(part.clone());
+        if fits(&with) {
+            kept = with;
+            continue;
+        }
+        if let Some(part) = shortened_part(&kept, part, &fits) {
+            kept.push(part);
+            break;
+        }
+        // Not even "…" of this part fits: the parts before it end in "…"
+        // instead (the last pill shortened, a text left out).
+        while let Some(last) = kept.pop() {
+            if let LabelPart::Ref(_) = last {
+                if let Some(part) = shortened_part(&kept, &last, &fits) {
+                    kept.push(part);
+                    break;
+                }
+            }
+            let mut with = kept.clone();
+            with.push(LabelPart::text("…"));
+            if fits(&with) {
+                kept = with;
+                break;
+            }
+        }
+        if kept.is_empty() {
+            kept.push(LabelPart::text("…"));
+        }
+        break;
+    }
+    // Spaces between parts were trimmed for drawing; keep the plain label
+    // readable.
+    let mut spaced = Vec::new();
+    for (index, part) in kept.into_iter().enumerate() {
+        if index > 0 {
+            spaced.push(LabelPart::text(" "));
+        }
+        spaced.push(part);
+    }
+    spaced
+}
+
 impl ContextMenu {
     /// Menu at `position`, as wide as its longest item; items longer than
     /// [`MENU_MAX_WIDTH`] are shortened with "…" and show their full text
     /// as tooltip.
     pub fn new(position: Point, mut entries: Vec<MenuEntry>) -> Self {
         let width = menu_width(&entries);
+        let icons = icon_column(&entries);
         for entry in &mut entries {
             if let MenuEntry::Item {
                 label,
                 shortcut,
                 hint,
+                look,
                 ..
             } = entry
             {
-                let fitted = fit_label(label, shortcut.as_deref(), width);
+                let (fitted, parts) = if look.parts.is_empty() {
+                    (fit_label(label, shortcut.as_deref(), icons, width), None)
+                } else {
+                    let parts = fit_parts(&look.parts, shortcut.as_deref(), icons, width);
+                    if parts == look.parts {
+                        (label.clone(), None)
+                    } else {
+                        (plain_label(&parts), Some(parts))
+                    }
+                };
                 if fitted != *label {
                     *hint = Some(match hint.take() {
                         Some(reason) => format!("{label}\n{reason}"),
                         None => label.clone(),
                     });
                     *label = fitted;
+                }
+                if let Some(parts) = parts {
+                    look.parts = parts;
                 }
             }
         }
@@ -555,13 +921,18 @@ impl ContextMenu {
         }
     }
 
-    /// Label, shortcut and the menu width of item `index` fit together.
+    /// Label, shortcut, icon column and the menu width of item `index`
+    /// fit together.
     #[cfg(test)]
     pub fn item_fits(&self, index: usize) -> bool {
+        let icons = icon_column(&self.entries);
         match self.entries.get(index) {
             Some(MenuEntry::Item {
-                label, shortcut, ..
-            }) => item_width(label, shortcut.as_deref()) <= self.width,
+                label,
+                shortcut,
+                look,
+                ..
+            }) => item_width(label, look, shortcut.as_deref(), icons) <= self.width,
             _ => true,
         }
     }
@@ -660,6 +1031,7 @@ mod tests {
                     enabled: false,
                     message: Box::new(Message::Refresh),
                     hint: None,
+                    look: ItemLook::default(),
                 },
             ],
         )
@@ -678,6 +1050,7 @@ mod tests {
                     enabled: false,
                     message: Box::new(Message::Refresh),
                     hint: None,
+                    look: ItemLook::default(),
                 },
                 MenuEntry::item("B", Message::Refresh),
             ],
@@ -725,6 +1098,82 @@ mod tests {
         assert_eq!(middle.origin(short).y, 40.0);
         let tiny = Size::new(800.0, height - 10.0);
         assert_eq!(middle.origin(tiny).y, 0.0);
+    }
+
+    /// Finding #64: a rich label keeps its plain text (menu tests and
+    /// `select_label` use it); pills get their look from the lookup.
+    #[test]
+    fn rich_labels_keep_their_plain_text() {
+        let entry = MenuEntry::item("", Message::Refresh)
+            .with_parts(vec![
+                LabelPart::text("Merge "),
+                LabelPart::pill("origin/topic", PillKind::Remote),
+                LabelPart::text(" into "),
+                LabelPart::pill("main", PillKind::Local),
+            ])
+            .with_icon(crate::icons::Icon::Merge);
+        assert_eq!(entry.label(), Some("Merge origin/topic into main"));
+        assert!(
+            matches!(&entry, MenuEntry::Item { label, .. } if label == "Merge origin/topic into main")
+        );
+        let look = entry.look().cloned().unwrap_or_default();
+        assert_eq!(look.icon, Some(crate::icons::Icon::Merge));
+        assert_eq!(look.tone, Tone::Normal);
+        assert_eq!(MenuEntry::Separator.label(), None);
+        assert_eq!(
+            MenuEntry::check("Dark", true, Message::Refresh).label(),
+            Some("Dark")
+        );
+        let danger = MenuEntry::item("Delete", Message::Refresh).danger();
+        assert_eq!(danger.look().map(|l| l.tone), Some(Tone::Danger));
+        // Checks and separators take no look.
+        assert!(MenuEntry::Separator
+            .with_icon(crate::icons::Icon::Trash)
+            .look()
+            .is_none());
+
+        let mut entries = vec![entry, MenuEntry::Separator];
+        resolve_pills(&mut entries, |name, kind| PillLook {
+            lane: (kind == PillKind::Local).then_some(3),
+            head: name == "main",
+            remote: false,
+        });
+        let parts = &entries[0]
+            .look()
+            .map(|l| l.parts.clone())
+            .unwrap_or_default();
+        let looks: Vec<PillLook> = parts
+            .iter()
+            .filter_map(|p| match p {
+                LabelPart::Ref(r) => Some(r.look),
+                LabelPart::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(
+            looks,
+            [
+                PillLook::default(),
+                PillLook {
+                    lane: Some(3),
+                    head: true,
+                    remote: false
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn the_icon_column_is_reserved_when_one_item_has_an_icon() {
+        let plain = vec![
+            MenuEntry::item("Copy SHA", Message::Refresh),
+            MenuEntry::Separator,
+        ];
+        assert_eq!(icon_column(&plain), 0.0);
+        let mut with = plain.clone();
+        with.push(
+            MenuEntry::item("Revert", Message::Refresh).with_icon(crate::icons::Icon::Revert),
+        );
+        assert_eq!(icon_column(&with), MENU_ICON_SIZE + MENU_ICON_GAP);
     }
 
     #[test]
