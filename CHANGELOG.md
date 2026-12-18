@@ -81,6 +81,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Changed
 
+- Context menus are easier to scan: branch, remote branch and tag names inside menu entries are pills in the same lane color as in the graph (the graph pills now use the lane color too), the main actions (checkout, merge, rebase, fast-forward, cherry-pick, revert, reset, delete, stash pop and drop) have an icon on the right, and reset, delete, drop stash and discard are drawn in red. No entry was removed or moved.
 - Graph column widths are now kept per repository instead of globally: narrowing a column in one tab no longer affects other repositories. Previously set widths are reset once to the defaults.
 - Switching tabs closes the diff, blame and file history of the tab you leave, so coming back shows the graph (a conflict view with unsaved picks or edits stays open).
 - The Unstaged and Staged file lists sit in the same framed area as the file list of the commit details, with the panel at the right and at the bottom.
