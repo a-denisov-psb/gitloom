@@ -2,9 +2,10 @@
 //! files (M13-07),
 //! built from plain facts so the enable rules are testable.
 
+use crate::actions::ActionId;
 use crate::app::{CheckoutTarget, Message};
 use crate::icons::Icon;
-use crate::overlay::{LabelPart, MenuEntry, PillKind};
+use crate::overlay::{LabelPart, MenuEntry, MenuShortcut, PillKind};
 
 /// Piece of a menu label (finding #64): text, or a ref name drawn as a
 /// pill.
@@ -1108,9 +1109,11 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
         copy_path,
     } = facts;
     let path = file.path.clone();
-    let write = |label: &str, shortcut: Option<&str>, message: Message| MenuEntry::Item {
+    // A shown shortcut comes from the action registry; it runs the entry
+    // while the menu is open (finding #64, update 26).
+    let write = |label: &str, shortcut: Option<ActionId>, message: Message| MenuEntry::Item {
         label: label.into(),
-        shortcut: shortcut.map(str::to_owned),
+        shortcut: shortcut.and_then(MenuShortcut::action),
         enabled: writable,
         message: Box::new(message),
         hint: None,
@@ -1119,7 +1122,12 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
     match area {
         FileArea::Unstaged => entries.extend([
-            write("Stage", Some("S"), Message::Stage(file.clone())).with_icon(Icon::Plus),
+            write(
+                "Stage",
+                Some(ActionId::StageSelected),
+                Message::Stage(file.clone()),
+            )
+            .with_icon(Icon::Plus),
             write(
                 "Discard changes",
                 None,
@@ -1131,7 +1139,12 @@ pub fn file(facts: FileFacts<'_>) -> Vec<MenuEntry> {
             MenuEntry::Separator,
         ]),
         FileArea::Staged => entries.extend([
-            write("Unstage", Some("U"), Message::Unstage(file.clone())).with_icon(Icon::Minus),
+            write(
+                "Unstage",
+                Some(ActionId::UnstageSelected),
+                Message::Unstage(file.clone()),
+            )
+            .with_icon(Icon::Minus),
             write(
                 "Discard changes",
                 None,

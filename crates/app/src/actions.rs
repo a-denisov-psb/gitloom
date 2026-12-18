@@ -256,7 +256,7 @@ impl Chord {
         self
     }
 
-    fn matches(&self, key: &Key, modifiers: Modifiers, mac: bool) -> bool {
+    pub fn matches(&self, key: &Key, modifiers: Modifiers, mac: bool) -> bool {
         if self.mac_only && !mac {
             return false;
         }
@@ -282,6 +282,28 @@ impl Chord {
             _ => false,
         };
         key && primary && modifiers.shift() == self.shift && modifiers.alt() == self.alt
+    }
+
+    /// The key event this chord stands for.
+    #[cfg(test)]
+    pub fn press(&self, mac: bool) -> (Key, Modifiers) {
+        let key = match self.key {
+            ChordKey::Char(c) => Key::Character(c.to_string().into()),
+            ChordKey::Named(n) => Key::Named(n),
+        };
+        let mut modifiers = Modifiers::empty();
+        match self.primary {
+            Primary::None => {}
+            Primary::Command if mac => modifiers |= Modifiers::LOGO,
+            Primary::Command | Primary::Control => modifiers |= Modifiers::CTRL,
+        }
+        if self.shift {
+            modifiers |= Modifiers::SHIFT;
+        }
+        if self.alt {
+            modifiers |= Modifiers::ALT;
+        }
+        (key, modifiers)
     }
 
     /// Display text: "Ctrl+Shift+S" on Windows/Linux, "⇧⌘S" on macOS.
@@ -386,6 +408,12 @@ pub fn registry() -> &'static [Action] {
 /// The registry entry of `id`.
 pub fn find(id: ActionId) -> Option<&'static Action> {
     registry().iter().find(|a| a.id == id)
+}
+
+/// The chord shown for `id` (menus, shortcut text): its first one for
+/// the platform.
+pub fn shown_chord(id: ActionId, mac: bool) -> Option<Chord> {
+    find(id).and_then(|a| a.chords.iter().find(|c| !c.mac_only || mac).copied())
 }
 
 impl ActionId {
@@ -1014,33 +1042,12 @@ mod tests {
         }
     }
 
-    /// The key event a chord stands for.
-    fn press(chord: &Chord, mac: bool) -> (Key, Modifiers) {
-        let key = match chord.key {
-            ChordKey::Char(c) => Key::Character(c.to_string().into()),
-            ChordKey::Named(n) => Key::Named(n),
-        };
-        let mut modifiers = Modifiers::empty();
-        match chord.primary {
-            Primary::None => {}
-            Primary::Command if mac => modifiers |= Modifiers::LOGO,
-            Primary::Command | Primary::Control => modifiers |= Modifiers::CTRL,
-        }
-        if chord.shift {
-            modifiers |= Modifiers::SHIFT;
-        }
-        if chord.alt {
-            modifiers |= Modifiers::ALT;
-        }
-        (key, modifiers)
-    }
-
     #[test]
     fn every_shortcut_dispatches_to_its_action() {
         for mac in [false, true] {
             for action in registry() {
                 for chord in action.chords.iter().filter(|c| !c.mac_only || mac) {
-                    let (key, modifiers) = press(chord, mac);
+                    let (key, modifiers) = chord.press(mac);
                     let expected = match action.id {
                         // S reaches the rebase panel as "stage current file".
                         ActionId::TodoKey('s') => ActionId::StageSelected,

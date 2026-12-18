@@ -2835,7 +2835,7 @@ mod tests {
             .map(|label| MenuEntry::item(*label, Message::DismissNotice))
             .chain([MenuEntry::Item {
                 label: "Fetch all remotes now".into(),
-                shortcut: Some("Ctrl+Alt+Shift+L".into()),
+                shortcut: Some(crate::overlay::MenuShortcut::note("Ctrl+Alt+Shift+L")),
                 enabled: true,
                 message: Box::new(Message::DismissNotice),
                 hint: None,

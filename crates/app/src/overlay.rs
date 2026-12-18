@@ -473,14 +473,56 @@ pub struct ItemLook {
     pub tone: Tone,
 }
 
+/// What a menu item shows in its shortcut column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuShortcut {
+    /// The shortcut of a registered action, shown with its text for this
+    /// platform; while the menu is open, its key runs the item (finding
+    /// #64, update 26).
+    Action {
+        id: crate::actions::ActionId,
+        text: String,
+    },
+    /// A note such as "current"; no key.
+    Note(String),
+}
+
+impl MenuShortcut {
+    /// The shortcut of action `id` (`None` if it has none here).
+    pub fn action(id: crate::actions::ActionId) -> Option<Self> {
+        id.shortcut_text().map(|text| Self::Action { id, text })
+    }
+
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note(text.into())
+    }
+
+    /// The text in the shortcut column.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Action { text, .. } | Self::Note(text) => text,
+        }
+    }
+
+    /// The chord this item shows, as the registry defines it (the first
+    /// one for the platform); notes have none.
+    pub fn chord(&self, mac: bool) -> Option<crate::actions::Chord> {
+        match self {
+            Self::Action { id, .. } => crate::actions::shown_chord(*id, mac),
+            Self::Note(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum MenuEntry {
     Item {
         /// Plain text of the label (also of a rich label, see
         /// [`ItemLook::parts`]).
         label: String,
-        /// Shortcut hint shown on the right, e.g. "S".
-        shortcut: Option<String>,
+        /// Shortcut shown on the right, e.g. "S" (or a note such as
+        /// "current").
+        shortcut: Option<MenuShortcut>,
         enabled: bool,
         message: Box<Message>,
         /// Tooltip, e.g. "Not available yet" on disabled future actions.
@@ -800,7 +842,13 @@ pub fn menu_width(entries: &[MenuEntry], style: MenuRefStyle) -> f32 {
                 shortcut,
                 look,
                 ..
-            } => Some(item_width(label, look, shortcut.as_deref(), icons, style)),
+            } => Some(item_width(
+                label,
+                look,
+                shortcut.as_ref().map(MenuShortcut::text),
+                icons,
+                style,
+            )),
             MenuEntry::Check { label, .. } => {
                 Some(item_width(label, &ItemLook::default(), None, icons, style))
             }
@@ -959,9 +1007,11 @@ impl ContextMenu {
             } = entry
             {
                 let (fitted, parts) = if look.parts.is_empty() {
-                    (fit_label(label, shortcut.as_deref(), icons, width), None)
+                    let shortcut = shortcut.as_ref().map(MenuShortcut::text);
+                    (fit_label(label, shortcut, icons, width), None)
                 } else {
-                    let parts = fit_parts(&look.parts, shortcut.as_deref(), icons, width, style);
+                    let shortcut = shortcut.as_ref().map(MenuShortcut::text);
+                    let parts = fit_parts(&look.parts, shortcut, icons, width, style);
                     if parts == look.parts {
                         (label.clone(), None)
                     } else {
@@ -1000,7 +1050,10 @@ impl ContextMenu {
                 shortcut,
                 look,
                 ..
-            }) => item_width(label, look, shortcut.as_deref(), icons, self.ref_style) <= self.width,
+            }) => {
+                let shortcut = shortcut.as_ref().map(MenuShortcut::text);
+                item_width(label, look, shortcut, icons, self.ref_style) <= self.width
+            }
             _ => true,
         }
     }
@@ -1036,6 +1089,27 @@ impl ContextMenu {
                 (index + count - 1) % count
             };
         }
+    }
+
+    /// The item whose shown shortcut is the key `key` with `modifiers`
+    /// (finding #64, update 26): letters in any case, modifiers exact.
+    /// Disabled items are found too, so the app can say why they do not
+    /// run.
+    pub fn shortcut_entry(
+        &self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+        mac: bool,
+    ) -> Option<usize> {
+        self.entries.iter().position(|entry| match entry {
+            MenuEntry::Item {
+                shortcut: Some(shortcut),
+                ..
+            } => shortcut
+                .chord(mac)
+                .is_some_and(|chord| chord.matches(key, modifiers, mac)),
+            _ => false,
+        })
     }
 
     /// Message of entry `index` if it is an enabled item.
@@ -1095,7 +1169,7 @@ mod tests {
                 MenuEntry::Separator,
                 MenuEntry::Item {
                     label: "Disabled".into(),
-                    shortcut: Some("D".into()),
+                    shortcut: MenuShortcut::action(crate::actions::ActionId::StageSelected),
                     enabled: false,
                     message: Box::new(Message::Refresh),
                     hint: None,
@@ -1245,6 +1319,58 @@ mod tests {
         // Check marks use the same column.
         let checks = vec![MenuEntry::check("Author", true, Message::Refresh)];
         assert_eq!(icon_column(&checks), MENU_ICON_SLOT + MENU_ICON_GAP);
+    }
+
+    /// Finding #64 (update 26): the shown shortcut finds its item, letters
+    /// in any case, modifiers exact; notes and unknown keys find nothing.
+    #[test]
+    fn shown_shortcuts_find_their_item() {
+        use crate::actions::ActionId;
+        use iced::keyboard::{key::Named, Key, Modifiers};
+        let item = |label: &str, shortcut| MenuEntry::Item {
+            label: label.into(),
+            shortcut,
+            enabled: true,
+            message: Box::new(Message::Refresh),
+            hint: None,
+            look: ItemLook::default(),
+        };
+        let menu = ContextMenu::new(
+            Point::ORIGIN,
+            vec![
+                item("Current", Some(MenuShortcut::note("current"))),
+                item("Stage", MenuShortcut::action(ActionId::StageSelected)),
+                MenuEntry::Separator,
+                item("Fetch all", MenuShortcut::action(ActionId::FetchAll)),
+            ],
+        );
+        let ch = |c: &str| Key::Character(c.into());
+        for mac in [false, true] {
+            let command = if mac {
+                Modifiers::LOGO
+            } else {
+                Modifiers::CTRL
+            };
+            assert_eq!(
+                menu.shortcut_entry(&ch("s"), Modifiers::empty(), mac),
+                Some(1)
+            );
+            assert_eq!(
+                menu.shortcut_entry(&ch("S"), Modifiers::empty(), mac),
+                Some(1)
+            );
+            assert_eq!(menu.shortcut_entry(&ch("s"), Modifiers::SHIFT, mac), None);
+            assert_eq!(menu.shortcut_entry(&ch("s"), command, mac), None);
+            assert_eq!(menu.shortcut_entry(&ch("l"), command, mac), Some(3));
+            assert_eq!(menu.shortcut_entry(&ch("l"), Modifiers::empty(), mac), None);
+            assert_eq!(menu.shortcut_entry(&ch("c"), Modifiers::empty(), mac), None);
+            let enter = Key::Named(Named::Enter);
+            assert_eq!(menu.shortcut_entry(&enter, Modifiers::empty(), mac), None);
+        }
+        assert_eq!(
+            MenuShortcut::action(ActionId::StageSelected).map(|s| s.text().to_owned()),
+            Some("S".to_owned())
+        );
     }
 
     #[test]

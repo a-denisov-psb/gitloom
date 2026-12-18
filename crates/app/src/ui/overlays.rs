@@ -830,7 +830,7 @@ pub fn menu_item<'a>(
         .push(menu_label(label, look, enabled, style))
         .push(space::horizontal());
     if let Some(shortcut) = shortcut {
-        line = line.push(muted(shortcut.clone()).size(MENU_SHORTCUT_SIZE));
+        line = line.push(muted(shortcut.text().to_owned()).size(MENU_SHORTCUT_SIZE));
     }
     let item = button(line.align_y(iced::Center))
         .on_press_maybe(on_press.filter(|_| enabled))
