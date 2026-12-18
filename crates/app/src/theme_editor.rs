@@ -412,7 +412,56 @@ pub fn warnings(theme: &ThemeData) -> Vec<String> {
     }
     let foreground = syntax_foreground(theme.syntax);
     check("Syntax text", "background", foreground, p.bg_graph, 4.5);
+    // The HEAD highlight (finding #65, ADR-065) on every lane and Git
+    // flow color: the pill text on the solid pill, the halo ring on the
+    // graph and on the selected and hovered row.
+    for (field, lane) in head_colors(p) {
+        use crate::theme::{head_halo_backgrounds, head_halo_color, head_pill_text, lane_color};
+        let fill = lane_color(p, lane);
+        let on = field.label();
+        check(
+            "HEAD pill text",
+            &on,
+            head_pill_text(fill),
+            fill,
+            crate::theme::HEAD_PILL_CONTRAST,
+        );
+        let halo = head_halo_color(p, lane);
+        let [graph, selected, hover] = head_halo_backgrounds(p, lane);
+        for (row, bg) in [
+            ("background", graph),
+            ("selected row", selected),
+            ("hover", hover),
+        ] {
+            check(
+                &format!("HEAD ring of {on}"),
+                row,
+                halo,
+                bg,
+                crate::theme::HEAD_HALO_CONTRAST,
+            );
+        }
+    }
     found
+}
+
+/// The lane and Git flow colors of `p` as editor fields with their lane
+/// color ids; features beyond the theme's count repeat and are left out.
+fn head_colors(p: &ThemePalette) -> Vec<(Field, u32)> {
+    let flow = git_graph::flow::FLOW_COLOR_BASE;
+    let lanes = (0..p.lanes.len()).map(|i| (Field::Lane(i), i as u32));
+    let types = [
+        (Field::Production, 0),
+        (Field::Hotfix, 1),
+        (Field::Release, 2),
+        (Field::Development, 3),
+        (Field::Unknown, 8),
+    ]
+    .into_iter()
+    .map(|(field, id)| (field, flow + id));
+    let features =
+        (0..p.flow.features.as_slice().len()).map(|i| (Field::Feature(i), flow + 4 + i as u32));
+    lanes.chain(types).chain(features).collect()
 }
 
 /// Default text color of a syntax theme.
@@ -611,6 +660,29 @@ mod tests {
                 "{start}: {found:?}"
             );
         }
+        // The HEAD pill text: white or near-black reaches 4.5:1 on any
+        // opaque fill (at least 4.51:1 on the worst mid gray), so its
+        // check never warns; a halo that stays below 3:1 even in the
+        // text color does.
+        for v in 0..=255u8 {
+            let mut gray_lane = t.clone();
+            gray_lane.palette.lanes[2] = gray(v);
+            let found = warnings(&gray_lane);
+            assert!(
+                !found.iter().any(|w| w.starts_with("HEAD pill text")),
+                "{v}: {found:?}"
+            );
+        }
+        let mut bad = t.clone();
+        bad.palette.lanes[0] = gray(30);
+        bad.palette.text = gray(70);
+        let found = warnings(&bad);
+        assert!(
+            found
+                .iter()
+                .any(|w| w.starts_with("HEAD ring of Lane 1 on background")),
+            "{found:?}"
+        );
         // The syntax theme's text on the background.
         let mut bad = base.clone();
         bad.palette.bg_graph = syntax_foreground(bad.syntax);

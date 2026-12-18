@@ -27,6 +27,56 @@ fn node<'a>(lane: u32) -> Element<'a, Message> {
     .into()
 }
 
+/// Side of the box a sample node sits in: room for the HEAD halo (2 px
+/// ring, 2.5 px gap around the 18 px node; finding #65).
+const NODE_BOX: f32 = 27.0;
+
+/// A sample node in lane color id `lane`, centered in a box with room for
+/// the halo; the HEAD node gets the halo ring in its lane color
+/// (`theme::head_halo_color`).
+fn node_with_halo<'a>(lane: u32, head: bool) -> Element<'a, Message> {
+    container(node(lane))
+        .width(NODE_BOX)
+        .height(NODE_BOX)
+        .center_x(NODE_BOX)
+        .center_y(NODE_BOX)
+        .style(move |t: &Theme| {
+            if !head {
+                return container::Style::default();
+            }
+            container::Style {
+                border: iced::Border::default()
+                    .rounded(NODE_BOX / 2.0)
+                    .width(2)
+                    .color(theme::head_halo_color(&palette(t), lane)),
+                ..container::Style::default()
+            }
+        })
+        .into()
+}
+
+/// The sample ref pill: the HEAD pill (solid, bold, finding #65) for the
+/// checked-out branch, else the normal pill.
+fn sample_pill<'a>(
+    name: &'a str,
+    kind: git_core::RefKind,
+    head: bool,
+    lane: u32,
+) -> Element<'a, Message> {
+    let label = text(name).size(11);
+    if head {
+        container(label.font(crate::overlay::HEAD_PILL_FONT))
+            .padding([1, 6])
+            .style(theme::head_pill(kind, Some(lane)))
+            .into()
+    } else {
+        container(label)
+            .padding([1, 6])
+            .style(theme::ref_pill(kind, head, Some(lane)))
+            .into()
+    }
+}
+
 /// A row background: none, hover or selected.
 fn row_style(state: u8) -> impl Fn(&Theme) -> container::Style {
     move |t: &Theme| {
@@ -78,16 +128,14 @@ fn graph_rows<'a>() -> Element<'a, Message> {
         |(lane, name, kind, head, message, state)| {
             container(
                 row![
-                    container(text(name).size(11))
-                        .padding([1, 6])
-                        .style(theme::ref_pill(kind, head, Some(lane))),
-                    node(lane),
+                    sample_pill(name, kind, head, lane),
+                    node_with_halo(lane, head),
                     text(message).size(12),
                 ]
                 .spacing(8)
                 .align_y(iced::Alignment::Center),
             )
-            .padding([3, 6])
+            .padding([0, 6])
             .width(Fill)
             .style(row_style(state))
             .into()

@@ -67,6 +67,20 @@ pub fn snapshot_scaled(app: &App, name: &str, scale: f32) -> PathBuf {
 
 /// [`snapshot_scaled`] for a window of `window` logical pixels.
 pub fn snapshot_scaled_sized(app: &App, name: &str, scale: f32, window: (f32, f32)) -> PathBuf {
+    let path = snapshot_dir().join(format!("{name}.png"));
+    render_png(app, &path, scale, window, None);
+    path
+}
+
+/// Renders `app` like [`snapshot_scaled_sized`] to `path`, with the
+/// pointer at `cursor` (hover states) when given.
+pub fn render_png(
+    app: &App,
+    path: &std::path::Path,
+    scale: f32,
+    window: (f32, f32),
+    cursor: Option<iced::Point>,
+) {
     use iced::advanced::renderer::Headless as _;
     use iced::theme::Base as _;
     use iced_test::runtime::user_interface::{Cache, UserInterface};
@@ -83,14 +97,24 @@ pub fn snapshot_scaled_sized(app: &App, name: &str, scale: f32, window: (f32, f3
     let base = theme.base();
     let size = iced::Size::new(window.0, window.1);
     let mut ui = UserInterface::build(app.view(), size, Cache::default(), &mut renderer);
+    let pointer = cursor.map_or(iced::mouse::Cursor::Unavailable, |at| {
+        iced::mouse::Cursor::Available(at)
+    });
     // Widgets such as buttons learn their status from the first redraw
     // event; without it they draw as disabled.
+    let mut events = Vec::new();
+    if let Some(position) = cursor {
+        events.push(iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+            position,
+        }));
+    }
+    events.push(iced::Event::Window(iced::window::Event::RedrawRequested(
+        std::time::Instant::now(),
+    )));
     let mut messages = Vec::new();
     let _ = ui.update(
-        &[iced::Event::Window(iced::window::Event::RedrawRequested(
-            std::time::Instant::now(),
-        ))],
-        iced::mouse::Cursor::Unavailable,
+        &events,
+        pointer,
         &mut renderer,
         &mut iced::advanced::clipboard::Null,
         &mut messages,
@@ -101,7 +125,7 @@ pub fn snapshot_scaled_sized(app: &App, name: &str, scale: f32, window: (f32, f3
         &iced::advanced::renderer::Style {
             text_color: base.text_color,
         },
-        iced::mouse::Cursor::Unavailable,
+        pointer,
     );
     let physical = iced::Size::new(
         (window.0 * scale).round() as u32,
@@ -111,10 +135,10 @@ pub fn snapshot_scaled_sized(app: &App, name: &str, scale: f32, window: (f32, f3
     let pixmap = resvg::tiny_skia::IntSize::from_wh(physical.width, physical.height)
         .and_then(|size| resvg::tiny_skia::Pixmap::from_vec(rgba, size))
         .expect("screenshot size");
-    let path = snapshot_dir().join(format!("{name}.png"));
-    std::fs::create_dir_all(snapshot_dir()).expect("snapshot dir");
-    pixmap.save_png(&path).expect("write snapshot");
-    path
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).expect("snapshot dir");
+    }
+    pixmap.save_png(path).expect("write snapshot");
 }
 
 /// Clicks the widget with `id` (focusing an input) and renders the result.
@@ -4127,10 +4151,17 @@ mod tests {
     #[test]
     #[ignore = "renders the README screenshot; run scripts/screenshot.sh"]
     fn readme_screenshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = readme_app(dir.path());
+        snapshot_scaled_sized(&app, "readme-main-dark", 1.0, (1600.0, 900.0));
+    }
+
+    /// The app of the README screenshot (see [`readme_screenshot`]): the
+    /// fixture repository created in `dir`, Dusk, 1600 × 900, WIP selected.
+    fn readme_app(dir: &std::path::Path) -> App {
         use std::process::Command;
         use std::sync::Arc;
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("weather-station");
+        let root = dir.join("weather-station");
         std::fs::create_dir_all(&root).unwrap();
         let mut clock = 1_767_000_000_i64;
         let mut git = |args: &[&str], author: (&str, &str)| {
@@ -4251,7 +4282,7 @@ mod tests {
         let _ = app.update(Message::WindowResized(iced::Size::new(1600.0, 900.0)));
         let _ = app.update(Message::WipSelected);
         app.settings.appearance.theme = crate::settings::ThemeChoice::theme("dusk");
-        snapshot_scaled_sized(&app, "readme-main-dark", 1.0, (1600.0, 900.0));
+        app
     }
 
     /// The toolbar has no panel toggles any more (fix 2026-11-12): right
@@ -4983,6 +5014,257 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Where HEAD points in [`head_app`] (finding #65).
+    #[derive(Clone, Copy, PartialEq)]
+    enum HeadAt {
+        /// `feature/login` on a single-parent commit (with its remote).
+        Branch,
+        /// `develop` on a merge commit.
+        Merge,
+        /// A detached HEAD on a single-parent commit.
+        Detached,
+        /// `feature/charts`, off the first lane (overflows a narrow
+        /// Graph column).
+        Side,
+    }
+
+    /// Fixture of the HEAD highlight (finding #65): develop with a merged
+    /// feature branch, main with a tag and a remote, a stash and the WIP
+    /// row; HEAD at `head`; fictional authors with emails.
+    fn head_app(head: HeadAt) -> App {
+        use crate::app::tests::{loaded, with_test_identity};
+        use git_core::{Commit, Head, Log, RefKind, Reference, WorkingTree};
+        use std::sync::Arc;
+
+        let (mut app, _) = App::new(Vec::new(), None);
+        let _ = app.update(loaded(crate::session::Session::default()));
+        let ana = ("Ana Lyst", "ana@example.com");
+        let bo = ("Bo Dev", "bo@example.com");
+        let cy = ("Cy Kim", "cy@example.com");
+        type Author<'a> = (&'a str, &'a str);
+        let history: [(&str, &[&str], &str, Author<'_>); 7] = [
+            (
+                "h",
+                &["d2", "l2"],
+                "Merge branch 'feature/login' into develop",
+                ana,
+            ),
+            ("l2", &["l1"], "Validate the login form", bo),
+            ("d2", &["d1"], "Update the changelog", cy),
+            ("l1", &["d1"], "Add the login form", bo),
+            ("t1", &["d1"], "Try a new chart", cy),
+            ("d1", &["m1"], "Start develop", ana),
+            ("m1", &[], "Initial commit", ana),
+        ];
+        let commits = history
+            .iter()
+            .enumerate()
+            .map(|(i, (id, parents, summary, author))| Commit {
+                id: (*id).into(),
+                parents: parents.iter().map(|p| (*p).into()).collect(),
+                summary: (*summary).into(),
+                body: String::new(),
+                author: author.0.into(),
+                email: author.1.into(),
+                author_time: 1_767_000_000 - 3_600 * i as i64,
+                commit_time: 1_767_000_000 - 3_600 * i as i64,
+                committer: String::new(),
+            })
+            .collect();
+        let reference = |name: &str, kind, target: &str, is_head| Reference {
+            name: name.into(),
+            kind,
+            target: target.into(),
+            is_head,
+            upstream: None,
+            ahead_behind: None,
+        };
+        let head_ref = match head {
+            HeadAt::Branch => Head::Branch {
+                name: "feature/login".into(),
+                target: "l2".into(),
+            },
+            HeadAt::Merge => Head::Branch {
+                name: "develop".into(),
+                target: "h".into(),
+            },
+            HeadAt::Detached => Head::Detached {
+                target: "d2".into(),
+            },
+            HeadAt::Side => Head::Branch {
+                name: "feature/charts".into(),
+                target: "t1".into(),
+            },
+        };
+        let refs = vec![
+            reference("develop", RefKind::LocalBranch, "h", head == HeadAt::Merge),
+            reference(
+                "feature/login",
+                RefKind::LocalBranch,
+                "l2",
+                head == HeadAt::Branch,
+            ),
+            reference("origin/feature/login", RefKind::RemoteBranch, "l2", false),
+            reference(
+                "feature/charts",
+                RefKind::LocalBranch,
+                "t1",
+                head == HeadAt::Side,
+            ),
+            reference("main", RefKind::LocalBranch, "m1", false),
+            reference("origin/main", RefKind::RemoteBranch, "m1", false),
+            reference("v1.0.0", RefKind::Tag, "m1", false),
+        ];
+        let snapshot = crate::snapshot::RepoSnapshot::build(
+            Log {
+                commits,
+                truncated: false,
+            },
+            head_ref,
+            refs,
+            vec![git_core::Stash {
+                index: 0,
+                message: "WIP on develop: try a darker header".into(),
+                id: "s".into(),
+                base: Some("d2".into()),
+                time: 1_767_000_100,
+                author: "Ana Lyst".into(),
+            }],
+            WorkingTree {
+                unstaged: vec![git_core::FileChange {
+                    path: "src/login.rs".into(),
+                    kind: git_core::ChangeKind::Modified,
+                    old_path: None,
+                }],
+                staged: Vec::new(),
+            },
+        )
+        .unwrap();
+        let snapshot = with_test_identity(snapshot);
+        let backend: Arc<dyn git_core::GitBackend> = Arc::new(git_core::MockBackend::new("mock"));
+        app.tabs[0].state = crate::app::TabState::Ready(Box::new(crate::repo_view::RepoView::new(
+            backend,
+            Arc::new(snapshot),
+        )));
+        let _ = app.update(Message::GitDetected(git_core::GitAvailability::Available(
+            git_core::MIN_GIT_VERSION,
+        )));
+        app
+    }
+
+    /// Fills the avatars of [`head_app`]'s authors (the app icon stands in
+    /// for a Gravatar image).
+    fn with_avatars(app: &mut App) {
+        let icon = include_bytes!("../assets/app-icon/icon-64.png").to_vec();
+        for email in ["ana@example.com", "bo@example.com", "cy@example.com"] {
+            let hash = crate::avatars::gravatar_hash(email);
+            let _ = app.avatars.request([email]);
+            let _ = app
+                .avatars
+                .finished(&hash, Ok(crate::avatars::Cached::Image(icon.clone())));
+        }
+    }
+
+    /// Finding #65: the HEAD pill is as wide in the layout as the Branch /
+    /// Tag column measures it (bold name, check and remote icon): at the
+    /// optimal column width its name is not cut off.
+    #[test]
+    fn head_pill_fits_its_measured_width() {
+        use crate::graph_columns::ColumnId;
+        use crate::overlay::{text_width_in, HEAD_PILL_FONT};
+        let mut app = head_app(HeadAt::Branch);
+        app.panes.sidebar_visible = false;
+        drop(simulator(&app));
+        let view = app.tabs[0].view().unwrap();
+        let optimal = crate::ui::graph::optimal_column_width(view, ColumnId::Refs, SIZE.0);
+        app.tabs[0].view_mut().unwrap().column_widths.refs = optimal;
+        // Every "feature/login" text (the toolbar names the branch too);
+        // the pill is the one in the row of its commit.
+        let mut sim = simulator(&app);
+        let mut texts = Vec::new();
+        let _ = sim.find(
+            |candidate: iced_test::selector::Candidate<'_>| -> Option<()> {
+                if let iced_test::selector::Candidate::Text {
+                    bounds, content, ..
+                } = candidate
+                {
+                    texts.push((content.to_owned(), bounds));
+                }
+                None
+            },
+        );
+        let row = texts
+            .iter()
+            .find(|(content, _)| content == "Validate the login form")
+            .map(|(_, bounds)| *bounds)
+            .expect("HEAD row");
+        let bounds = texts
+            .iter()
+            .filter(|(content, _)| content == "feature/login")
+            .map(|(_, bounds)| *bounds)
+            .find(|b| (b.center_y() - row.center_y()).abs() < 2.0)
+            .expect("HEAD pill");
+        let needed = text_width_in("feature/login", 12.0, HEAD_PILL_FONT);
+        assert!(
+            (bounds.width - needed).abs() <= 0.5,
+            "layout {} != measured {needed}",
+            bounds.width
+        );
+    }
+
+    /// Finding #65 (planning update 27): the HEAD highlight in Dusk,
+    /// Studio Dark, Light and Sepia: HEAD with initials, with an avatar, a
+    /// merge commit as HEAD, a detached HEAD, the HEAD row selected and
+    /// hovered, a narrow Graph column; plus an overview in the format of
+    /// the README screenshot. Writes `target/ui-snapshots/head-highlight/`
+    /// (not committed).
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn head_highlight_screenshots() {
+        let dir = snapshot_dir().join("head-highlight");
+        let _ = std::fs::remove_dir_all(&dir);
+        let window = (1280.0, 400.0);
+        for id in ["dusk", "studio-dark", "light", "sepia"] {
+            let theme = crate::settings::ThemeChoice::theme(id);
+            let shot = |app: &mut App, case: &str, cursor: Option<iced::Point>| {
+                app.settings.appearance.theme = theme.clone();
+                render_png(
+                    app,
+                    &dir.join(format!("{id}-{case}.png")),
+                    2.0,
+                    window,
+                    cursor,
+                );
+            };
+            shot(&mut head_app(HeadAt::Branch), "initials", None);
+            let mut avatars = head_app(HeadAt::Branch);
+            with_avatars(&mut avatars);
+            shot(&mut avatars, "avatar", None);
+            shot(&mut head_app(HeadAt::Merge), "merge", None);
+            shot(&mut head_app(HeadAt::Detached), "detached", None);
+            let mut selected = head_app(HeadAt::Branch);
+            let _ = selected.update(Message::CommitSelected("l2".into()));
+            shot(&mut selected, "selected", None);
+            let mut hovered = head_app(HeadAt::Branch);
+            let at = {
+                let mut sim = Simulator::with_size(settings(), window, hovered.view());
+                let row = sim
+                    .find("Validate the login form")
+                    .unwrap_or_else(|e| panic!("HEAD row: {e}"));
+                iced_test::selector::Bounded::bounds(&row).center()
+            };
+            shot(&mut hovered, "hover", Some(at));
+            // HEAD on an overflowing lane: its node and halo in the slot.
+            let mut narrow = head_app(HeadAt::Side);
+            narrow.tabs[0].view_mut().unwrap().column_widths.graph =
+                Some(crate::ui::MIN_GRAPH_WIDTH);
+            shot(&mut narrow, "narrow", None);
+        }
+        let repo = tempfile::tempdir().unwrap();
+        let app = readme_app(repo.path());
+        render_png(&app, &dir.join("overview.png"), 1.0, (1600.0, 900.0), None);
     }
 
     /// Column widths and horizontal scrolling (M11-16): a table wider than
