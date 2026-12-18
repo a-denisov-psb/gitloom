@@ -6,6 +6,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Added
 
+- Gitflow layout: "Avoid crossing lines" (on by default, per repository, only available while the Gitflow layout is on; gear menu, Preferences → Repository → Gitflow and the command palette) places lanes that stay open longer further out, so the fork and merge lines of short branches no longer cross them.
 - The checked-out branch is easy to find in the graph: its pill is solid in the lane color with bold text, and its commit (also a merge or a detached HEAD) has a halo ring in the same color.
 - Preferences → Appearance → **Names in context menus**: branch, remote branch and tag names inside menu entries can be Plain, Colored (bold, in the lane color of the branch; the default) or Pills (framed, like in the graph).
 - **Folder** in the toolbar (between Editor and the gear) opens the repository in your file manager, like Alt+O.
