@@ -358,36 +358,33 @@ fn merge_entries(
     entries
 }
 
-/// Entries every ref menu shares (M13-06): "Create branch here" and
-/// "Reset <head> to this commit…" for the ref's commit `target`.
-fn commit_entries(
-    target: &str,
-    label: &str,
-    head: &str,
-    writable: bool,
-    resettable: bool,
-) -> [MenuEntry; 2] {
-    [
-        action(
-            "Create branch here",
-            writable,
-            Message::CreateBranchAtRef {
-                target: target.into(),
-                label: label.into(),
-            },
-        ),
-        reset_entry(
-            head,
-            action(
-                "",
-                writable && resettable,
-                Message::ResetStart(target.into()),
-            ),
-        ),
-    ]
+/// "Create branch here" at the ref's commit `target`; every ref menu
+/// starts its navigation group with it (M13-06, finding #67).
+fn create_branch_entry(target: &str, label: &str, writable: bool) -> MenuEntry {
+    action(
+        "Create branch here",
+        writable,
+        Message::CreateBranchAtRef {
+            target: target.into(),
+            label: label.into(),
+        },
+    )
 }
 
-/// Local branch menu like GitKraken's (M13-06).
+/// "Reset <head> to this commit…" at the ref's commit `target`; first
+/// entry of the destructive group of every ref menu (finding #67).
+fn ref_reset_entry(target: &str, head: &str, writable: bool, resettable: bool) -> MenuEntry {
+    reset_entry(
+        head,
+        action(
+            "",
+            writable && resettable,
+            Message::ResetStart(target.into()),
+        ),
+    )
+}
+
+/// Local branch menu (M13-06; navigation first since finding #67).
 pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
     let LocalBranch {
         name,
@@ -409,8 +406,9 @@ pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
             Message::PushBranch(name.into()),
         )
     };
+    // Navigation first (finding #67, ADR-067); like GitKraken no Checkout
+    // for the checked-out branch.
     let mut entries = Vec::new();
-    // Like GitKraken: no Checkout for the checked-out branch.
     let branch = Piece::Ref(name, PillKind::Local);
     if !is_head {
         entries.push(
@@ -424,9 +422,10 @@ pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
             )
             .with_icon(Icon::Checkout),
         );
-        entries.push(MenuEntry::Separator);
     }
     entries.extend([
+        create_branch_entry(target, name, writable),
+        MenuEntry::Separator,
         gated("Pull", writable, has_upstream, NO_UPSTREAM, pull),
         action("Push", writable, push),
         action(
@@ -454,10 +453,9 @@ pub fn local_branch(branch: LocalBranch<'_>) -> Vec<MenuEntry> {
             writable,
         ));
     }
-    entries.push(MenuEntry::Separator);
-    entries.extend(commit_entries(target, name, head, writable, resettable));
     entries.extend([
         MenuEntry::Separator,
+        ref_reset_entry(target, head, writable, resettable),
         rich(
             action("", writable, Message::RenameStart(name.into())),
             &[Piece::Text("Rename "), branch, Piece::Text("…")],
@@ -528,7 +526,7 @@ pub struct RemoteBranch<'a> {
     pub resettable: bool,
 }
 
-/// Remote branch menu like GitKraken's (M13-06): merge entries first.
+/// Remote branch menu (M13-06; navigation first since finding #67).
 pub fn remote_branch(branch: RemoteBranch<'_>) -> Vec<MenuEntry> {
     let RemoteBranch {
         name,
@@ -543,7 +541,21 @@ pub fn remote_branch(branch: RemoteBranch<'_>) -> Vec<MenuEntry> {
     } = branch;
     let reference = format!("refs/remotes/{name}");
     let branch = Piece::Ref(name, PillKind::Remote);
-    let mut entries = Vec::new();
+    // Navigation first, then fast-forward, merge and rebase (finding #67,
+    // ADR-067).
+    let mut entries = vec![
+        rich(
+            action(
+                "",
+                writable,
+                Message::Checkout(CheckoutTarget::Remote(name.into())),
+            ),
+            &[Piece::Text("Checkout "), branch],
+        )
+        .with_icon(Icon::Checkout),
+        create_branch_entry(target, name, writable),
+        MenuEntry::Separator,
+    ];
     if let Some(local) = behind_local {
         entries.push(
             rich(
@@ -576,18 +588,7 @@ pub fn remote_branch(branch: RemoteBranch<'_>) -> Vec<MenuEntry> {
     ));
     entries.extend([
         MenuEntry::Separator,
-        rich(
-            action(
-                "",
-                writable,
-                Message::Checkout(CheckoutTarget::Remote(name.into())),
-            ),
-            &[Piece::Text("Checkout "), branch],
-        )
-        .with_icon(Icon::Checkout),
-    ]);
-    entries.extend(commit_entries(target, name, head, writable, resettable));
-    entries.extend([
+        ref_reset_entry(target, head, writable, resettable),
         rich(
             action("", writable, Message::DeleteRemoteBranch(name.into())),
             &[Piece::Text("Delete "), branch],
@@ -787,7 +788,7 @@ pub struct Tag<'a> {
     pub remote: Option<&'a str>,
 }
 
-/// Tag menu like GitKraken's (M13-06).
+/// Tag menu (M13-06; navigation first since finding #67).
 pub fn tag(tag: Tag<'_>) -> Vec<MenuEntry> {
     let Tag {
         name,
@@ -804,7 +805,10 @@ pub fn tag(tag: Tag<'_>) -> Vec<MenuEntry> {
         Some(remote) => (format!(" to {remote}"), format!(" from {remote}")),
         None => ("…".to_owned(), " from remote…".to_owned()),
     };
+    // Navigation first (finding #67, ADR-067); a tag has no Checkout.
     let mut entries = vec![
+        create_branch_entry(target, name, writable),
+        MenuEntry::Separator,
         rich(
             action("", writable, Message::PushTag(name.into())),
             &[Piece::Text("Push "), pill, Piece::Text(&push_to)],
@@ -819,10 +823,9 @@ pub fn tag(tag: Tag<'_>) -> Vec<MenuEntry> {
         head_can_fast_forward,
         writable,
     ));
-    entries.push(MenuEntry::Separator);
-    entries.extend(commit_entries(target, name, head, writable, resettable));
     entries.extend([
         MenuEntry::Separator,
+        ref_reset_entry(target, head, writable, resettable),
         rich(
             action("", writable, Message::DeleteTag(name.into())),
             &[Piece::Text("Delete "), pill, Piece::Text(" locally")],
@@ -1394,11 +1397,12 @@ mod tests {
     }
 
     #[test]
-    fn local_branch_menu_is_ordered_like_gitkraken() {
+    fn local_branch_menu_order() {
         assert_eq!(
             layout(&branch(false, true)),
             [
                 "Checkout topic",
+                "Create branch here",
                 "---",
                 "Pull",
                 "Push",
@@ -1408,9 +1412,7 @@ mod tests {
                 "Merge topic into main",
                 "Rebase main onto topic",
                 "---",
-                "Create branch here",
                 "Reset main to this commit…",
-                "---",
                 "Rename topic…",
                 "Delete topic",
                 "---",
@@ -1447,7 +1449,7 @@ mod tests {
         let head = branch(true, true);
         // Like GitKraken: no Checkout entry at all for the checked-out branch.
         assert!(!layout(&head).iter().any(|l| l.starts_with("Checkout")));
-        assert_eq!(layout(&head)[0], "Pull");
+        assert_eq!(layout(&head)[..3], ["Create branch here", "---", "Pull"]);
         assert_eq!(hint_of(&head, "Delete topic"), Some("Checked-out branch"));
         let other = branch(false, true);
         let (enabled, _) = summary(&other);
@@ -1455,17 +1457,18 @@ mod tests {
     }
 
     #[test]
-    fn remote_branch_menu_is_ordered_like_gitkraken() {
+    fn remote_branch_menu_order() {
         assert_eq!(
             layout(&remote_menu(Some("topic"), true)),
             [
+                "Checkout origin/topic",
+                "Create branch here",
+                "---",
                 "Fast-forward topic to origin/topic",
                 "Fast-forward main to origin/topic",
                 "Merge origin/topic into main",
                 "Rebase main onto origin/topic",
                 "---",
-                "Checkout origin/topic",
-                "Create branch here",
                 "Reset main to this commit…",
                 "Delete origin/topic",
                 "---",
@@ -1490,19 +1493,19 @@ mod tests {
     }
 
     #[test]
-    fn tag_menu_is_ordered_like_gitkraken() {
+    fn tag_menu_order() {
         assert_eq!(
             layout(&tag_menu(Some("origin"), true, true)),
             [
+                "Create branch here",
+                "---",
                 "Push v1 to origin",
                 "---",
                 "Fast-forward main to v1",
                 "Merge v1 into main",
                 "Rebase main onto v1",
                 "---",
-                "Create branch here",
                 "Reset main to this commit…",
-                "---",
                 "Delete v1 locally",
                 "Delete v1 from origin",
                 "---",
@@ -1531,6 +1534,50 @@ mod tests {
             message_of(&menu, "Copy commit sha"),
             Some(Message::CopyToClipboard(id)) if id == "t1"
         ));
+    }
+
+    /// Finding #67 (ADR-067): in every ref menu Checkout (if any) and
+    /// "Create branch here" come before the first fast-forward, merge or
+    /// rebase entry, "Create branch here" right after Checkout or first.
+    #[test]
+    fn ref_menus_navigate_before_they_integrate() {
+        let integrates = |l: &&str| {
+            l.starts_with("Fast-forward") || l.starts_with("Merge") || l.starts_with("Rebase")
+        };
+        let menus = [
+            ("local", branch(false, true)),
+            ("checked-out", branch(true, true)),
+            ("remote", remote_menu(Some("topic"), true)),
+            ("remote, no fast-forward", remote_menu(None, false)),
+            ("tag", tag_menu(Some("origin"), true, true)),
+            ("tag, read-only", tag_menu(None, false, false)),
+        ];
+        for (what, menu) in &menus {
+            let labels = layout(menu);
+            let create = labels
+                .iter()
+                .position(|l| *l == "Create branch here")
+                .unwrap_or_else(|| panic!("{what}: no Create branch here"));
+            match labels.iter().position(|l| l.starts_with("Checkout")) {
+                Some(checkout) => {
+                    assert_eq!(checkout, 0, "{what}: Checkout first");
+                    assert_eq!(create, 1, "{what}: Create branch here after Checkout");
+                }
+                None => assert_eq!(create, 0, "{what}: Create branch here first"),
+            }
+            assert_eq!(
+                labels[create + 1],
+                "---",
+                "{what}: separator after the group"
+            );
+            if let Some(first) = labels.iter().position(integrates) {
+                assert!(create < first, "{what}: navigation before integration");
+            }
+        }
+        // The checked-out branch keeps its missing Checkout (like GitKraken).
+        assert!(!layout(&menus[1].1)
+            .iter()
+            .any(|l| l.starts_with("Checkout")));
     }
 
     #[test]
