@@ -1264,9 +1264,113 @@ pub fn menu_pill(
     }
 }
 
+/// Lowest contrast of a Colored ref name in a menu (finding #64, update
+/// 26) on the menu and on the highlighted row.
+pub const MENU_REF_CONTRAST: f32 = 3.0;
+
+/// Color of a ref name in the Colored menu style (finding #64, ADR-064):
+/// the pill color of the ref ([`ref_pill_color`]), mixed towards the text
+/// color in steps of 5 % until it has [`MENU_REF_CONTRAST`] on the menu
+/// background and on the highlighted row (the text color itself has
+/// 4.5:1 there in every theme).
+pub fn menu_ref_color(p: &ThemePalette, kind: RefKind, is_head: bool, lane: Option<u32>) -> Color {
+    readable_on_menu(p, ref_pill_color(p, kind, is_head, lane))
+}
+
+/// `color` mixed towards the text color until it reads on the menu (see
+/// [`menu_ref_color`]); the share of text color used is the second value.
+/// Mixed with the built-in themes (2026-12-18): Dusk (Git flow "unknown"),
+/// Monokai (lane 1 and 4, Git flow colors), Light (lane 3 and 7), Sepia
+/// (lane 0, Git flow release).
+fn menu_readable_mix(p: &ThemePalette, color: Color) -> (Color, f32) {
+    let readable = |c: Color| {
+        [p.bg_panel, p.bg_selected]
+            .iter()
+            .all(|bg| contrast(c, *bg) >= MENU_REF_CONTRAST)
+    };
+    for step in 0..=20u8 {
+        let t = f32::from(step) * 0.05;
+        let mixed = mix(color, p.text, t);
+        if readable(mixed) {
+            return (mixed, t);
+        }
+    }
+    (p.text, 1.0)
+}
+
+fn readable_on_menu(p: &ThemePalette, color: Color) -> Color {
+    menu_readable_mix(p, color).0
+}
+
+/// Text color of a Colored ref name (see [`menu_ref_color`]); dimmed like
+/// the label of a disabled item.
+pub fn menu_ref_text(
+    kind: RefKind,
+    is_head: bool,
+    lane: Option<u32>,
+    enabled: bool,
+) -> impl Fn(&Theme) -> Color {
+    move |theme| {
+        let color = menu_ref_color(&palette(theme), kind, is_head, lane);
+        if enabled {
+            color
+        } else {
+            color.scale_alpha(0.6)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every color a Colored ref name can have in `p`: the lanes, the Git
+    /// flow colors and the kinds' fallbacks.
+    fn menu_ref_colors(p: &ThemePalette) -> Vec<(String, Color)> {
+        let flow = git_graph::flow::FLOW_COLOR_BASE;
+        let mut colors: Vec<(String, Color)> = (0..p.lanes.len() as u32)
+            .map(|lane| (format!("lane {lane}"), lane_color(p, lane)))
+            .collect();
+        for i in 0..9 {
+            colors.push((format!("flow {i}"), lane_color(p, flow + i)));
+        }
+        for (kind, head) in [
+            (RefKind::LocalBranch, false),
+            (RefKind::LocalBranch, true),
+            (RefKind::RemoteBranch, false),
+            (RefKind::Tag, false),
+        ] {
+            colors.push((
+                format!("{kind:?} {head}"),
+                ref_pill_color(p, kind, head, None),
+            ));
+        }
+        colors
+    }
+
+    /// Finding #64 (update 26): in every theme each lane color, Git flow
+    /// color and fallback reaches 3:1 on the menu and on the highlighted
+    /// row once mixed towards the text color.
+    #[test]
+    fn colored_menu_names_reach_three_to_one() {
+        for def in crate::themes::all() {
+            let p = &def.palette;
+            for (what, color) in menu_ref_colors(p) {
+                let shown = readable_on_menu(p, color);
+                for bg in [p.bg_panel, p.bg_selected] {
+                    let ratio = contrast(shown, bg);
+                    assert!(
+                        ratio >= MENU_REF_CONTRAST,
+                        "{} {what}: {ratio:.2}",
+                        def.name
+                    );
+                }
+            }
+        }
+        // A readable color is left as it is.
+        let p = &DARK;
+        assert_eq!(menu_readable_mix(p, p.text), (p.text, 0.0));
+    }
 
     /// Finding #64: pills take the lane color of their row; tags stay
     /// yellow; without a row the kind's color.

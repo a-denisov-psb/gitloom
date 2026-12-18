@@ -12,6 +12,7 @@ use crate::overlay::{
     PillKind, RefPart, Tone, MENU_ICON_GAP, MENU_ICON_SIZE, MENU_ITEM_HEIGHT, MENU_LABEL_SIZE,
     MENU_PART_GAP, MENU_SHORTCUT_SIZE,
 };
+use crate::settings::MenuRefStyle;
 use crate::theme;
 use crate::ui::muted;
 
@@ -682,10 +683,16 @@ pub fn message_dialog(dialog: &crate::overlay::MessageDialog) -> Element<'_, Mes
     )
 }
 
-/// Label of a menu item: plain text, or text and ref pills (finding #64).
-fn menu_label<'a>(label: &'a str, look: &'a ItemLook, enabled: bool) -> Element<'a, Message> {
+/// Label of a menu item: plain text, or text and ref names in `style`
+/// (finding #64; Plain menus have no rich labels left).
+fn menu_label<'a>(
+    label: &str,
+    look: &ItemLook,
+    enabled: bool,
+    style: MenuRefStyle,
+) -> Element<'a, Message> {
     if look.parts.is_empty() {
-        return text(label)
+        return text(label.to_owned())
             .size(MENU_LABEL_SIZE)
             .wrapping(text::Wrapping::None)
             .into();
@@ -699,10 +706,52 @@ fn menu_label<'a>(label: &'a str, look: &'a ItemLook, enabled: bool) -> Element<
             LabelPart::Text(t) => {
                 Element::from(text(t).size(MENU_LABEL_SIZE).wrapping(text::Wrapping::None))
             }
-            LabelPart::Ref(part) => menu_pill(part, enabled),
+            LabelPart::Ref(part) => match style {
+                MenuRefStyle::Pills => menu_pill(part, enabled),
+                MenuRefStyle::Colored => colored_ref(part, enabled),
+                MenuRefStyle::Plain => Element::from(
+                    text(part.name)
+                        .size(MENU_LABEL_SIZE)
+                        .wrapping(text::Wrapping::None),
+                ),
+            },
         });
     }
     line.into()
+}
+
+/// A ref name in the Colored style (finding #64, update 26): semibold in
+/// the lane color of its commit, readable on the menu; the checked-out
+/// branch keeps its check icon.
+fn colored_ref<'a>(part: RefPart, enabled: bool) -> Element<'a, Message> {
+    let color = theme::menu_ref_text(
+        part.kind.ref_kind(),
+        part.look.head,
+        part.look.lane,
+        enabled,
+    );
+    let mut content = row![]
+        .spacing(crate::overlay::MENU_PILL_SPACING)
+        .align_y(iced::Center);
+    if crate::overlay::shows_check(&part) {
+        let (kind, head, lane) = (part.kind.ref_kind(), part.look.head, part.look.lane);
+        content = content.push(crate::icons::colored(
+            crate::icons::Icon::Check,
+            crate::overlay::MENU_PILL_ICON_SIZE,
+            move |theme| theme::menu_ref_text(kind, head, lane, enabled)(theme),
+        ));
+    }
+    content
+        .push(
+            text(part.name)
+                .size(MENU_LABEL_SIZE)
+                .font(crate::overlay::MENU_REF_FONT)
+                .wrapping(text::Wrapping::None)
+                .style(move |theme| text::Style {
+                    color: Some(color(theme)),
+                }),
+        )
+        .into()
 }
 
 /// A ref pill in a menu label: the graph's pill, a little smaller.
@@ -738,6 +787,123 @@ fn menu_pill<'a>(part: RefPart, enabled: bool) -> Element<'a, Message> {
             part.look.lane,
             enabled,
         ))
+        .into()
+}
+
+/// A menu item (`MenuEntry::Item`): label with ref names in `style`,
+/// shortcut, the icon column when `icons` is reserved, the danger tone,
+/// the keyboard highlight and the tooltip. `on_press` is `None` for a
+/// disabled item. Also draws the sample line in Preferences → Appearance.
+pub fn menu_item<'a>(
+    entry: &MenuEntry,
+    icons: f32,
+    highlighted: bool,
+    on_press: Option<Message>,
+    style: MenuRefStyle,
+) -> Element<'a, Message> {
+    let MenuEntry::Item {
+        label,
+        shortcut,
+        enabled,
+        hint,
+        look,
+        ..
+    } = entry
+    else {
+        return space::horizontal().into();
+    };
+    let enabled = *enabled;
+    let danger = look.tone == Tone::Danger;
+    // Items never wrap: a wrapped label would overlap the next item.
+    let mut line = row![menu_label(label, look, enabled, style), space::horizontal()];
+    if let Some(shortcut) = shortcut {
+        line = line.push(muted(shortcut.clone()).size(MENU_SHORTCUT_SIZE));
+    }
+    // The icon column (finding #64): reserved in every item when one item
+    // of the menu has an icon.
+    if icons > 0.0 {
+        let icon: Element<'_, Message> = match look.icon {
+            Some(icon) => crate::icons::colored(icon, MENU_ICON_SIZE, move |theme| {
+                theme::menu_icon_color(&theme::palette(theme), danger, enabled)
+            })
+            .into(),
+            None => space::horizontal().width(MENU_ICON_SIZE).into(),
+        };
+        line = line
+            .push(space::horizontal().width(MENU_ICON_GAP))
+            .push(icon);
+    }
+    let item = button(line.align_y(iced::Center))
+        .on_press_maybe(on_press.filter(|_| enabled))
+        .height(MENU_ITEM_HEIGHT)
+        .padding([4, 10])
+        .width(Fill)
+        .style(move |theme, status| {
+            // The keyboard highlight looks like hover.
+            let status = if highlighted && status == button::Status::Active {
+                button::Status::Hovered
+            } else {
+                status
+            };
+            if danger {
+                theme::menu_item_danger(theme, status)
+            } else {
+                theme::menu_item(theme, status)
+            }
+        });
+    match hint {
+        Some(hint) => crate::ui::panel::with_tooltip_text(item.into(), hint.clone()),
+        None => item.into(),
+    }
+}
+
+/// The sample line of Preferences → Appearance → "Names in context
+/// menus" (finding #64, update 26): "Merge feature/x into develop" as a
+/// real menu item in `style`, with lane colors of the active theme.
+pub fn menu_sample<'a>(style: MenuRefStyle) -> Element<'a, Message> {
+    use crate::overlay::{PillLook, SAMPLE_LANES};
+    let pill = |name: &str, kind, look| {
+        LabelPart::Ref(RefPart {
+            name: name.into(),
+            kind,
+            look,
+        })
+    };
+    let (feature, develop) = SAMPLE_LANES;
+    let entry = MenuEntry::item("", Message::Noop)
+        .with_parts(vec![
+            LabelPart::text("Merge "),
+            pill(
+                "feature/x",
+                PillKind::Local,
+                PillLook {
+                    lane: Some(feature),
+                    ..PillLook::default()
+                },
+            ),
+            LabelPart::text(" into "),
+            pill(
+                "develop",
+                PillKind::Local,
+                PillLook {
+                    lane: Some(develop),
+                    head: true,
+                    remote: false,
+                },
+            ),
+        ])
+        .with_icon(crate::icons::Icon::Merge);
+    let menu = ContextMenu::styled(iced::Point::ORIGIN, vec![entry], style);
+    let icons = crate::overlay::icon_column(&menu.entries);
+    let item = menu
+        .entries
+        .first()
+        .map(|entry| menu_item(entry, icons, false, Some(Message::Noop), style))
+        .unwrap_or_else(|| space::horizontal().into());
+    container(item)
+        .width(menu.width)
+        .padding(4)
+        .style(theme::menu)
         .into()
 }
 
@@ -782,59 +948,13 @@ pub fn context_menu(menu: &ContextMenu, window: iced::Size) -> Element<'_, Messa
                 .style(theme::menu_separator)
                 .padding(Padding::from([4, 0]))
                 .into(),
-            MenuEntry::Item {
-                label,
-                shortcut,
-                enabled,
-                hint,
-                look,
-                ..
-            } => {
-                let enabled = *enabled;
-                let danger = look.tone == Tone::Danger;
-                // Items never wrap: a wrapped label would overlap the next item.
-                let mut line = row![menu_label(label, look, enabled), space::horizontal()];
-                if let Some(shortcut) = shortcut {
-                    line = line.push(muted(shortcut).size(MENU_SHORTCUT_SIZE));
-                }
-                // The icon column (finding #64): reserved in every item
-                // when one item of the menu has an icon.
-                if icons > 0.0 {
-                    let icon: Element<'_, Message> = match look.icon {
-                        Some(icon) => crate::icons::colored(icon, MENU_ICON_SIZE, move |theme| {
-                            theme::menu_icon_color(&theme::palette(theme), danger, enabled)
-                        })
-                        .into(),
-                        None => space::horizontal().width(MENU_ICON_SIZE).into(),
-                    };
-                    line = line
-                        .push(space::horizontal().width(MENU_ICON_GAP))
-                        .push(icon);
-                }
-                let highlighted = menu.highlighted == Some(index);
-                let item = button(line.align_y(iced::Center))
-                    .on_press_maybe(enabled.then_some(Message::MenuSelected(index)))
-                    .height(MENU_ITEM_HEIGHT)
-                    .padding([4, 10])
-                    .width(Fill)
-                    .style(move |theme, status| {
-                        // The keyboard highlight looks like hover.
-                        let status = if highlighted && status == button::Status::Active {
-                            button::Status::Hovered
-                        } else {
-                            status
-                        };
-                        if danger {
-                            theme::menu_item_danger(theme, status)
-                        } else {
-                            theme::menu_item(theme, status)
-                        }
-                    });
-                match hint {
-                    Some(hint) => crate::ui::panel::with_tooltip_text(item.into(), hint.clone()),
-                    None => item.into(),
-                }
-            }
+            MenuEntry::Item { enabled, .. } => menu_item(
+                entry,
+                icons,
+                menu.highlighted == Some(index),
+                enabled.then_some(Message::MenuSelected(index)),
+                menu.ref_style,
+            ),
         }
     }));
 

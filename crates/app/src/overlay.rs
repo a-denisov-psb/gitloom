@@ -3,6 +3,7 @@
 use iced::{Point, Size};
 
 use crate::app::Message;
+use crate::settings::MenuRefStyle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -591,6 +592,9 @@ pub struct ContextMenu {
     pub highlighted: Option<usize>,
     /// Width that fits the longest item (measured, see [`menu_width`]).
     pub width: f32,
+    /// How ref names in the labels are drawn: the setting when the menu
+    /// opened (finding #64, ADR-064).
+    pub ref_style: MenuRefStyle,
 }
 
 /// Narrowest menu (short menus keep a calm, even look).
@@ -653,17 +657,52 @@ pub const MENU_PART_GAP: f32 = 4.0;
 pub const MENU_ICON_SIZE: f32 = 14.0;
 pub const MENU_ICON_GAP: f32 = 12.0;
 
+/// Lane color ids of `feature/x` and `develop` in the sample line of
+/// Preferences → Appearance → "Names in context menus".
+pub const SAMPLE_LANES: (u32, u32) = (2, 0);
+
+/// Font of a ref name in the Colored style (finding #64): the label font,
+/// semibold.
+pub const MENU_REF_FONT: iced::Font = iced::Font {
+    weight: iced::font::Weight::Semibold,
+    ..DRAWN_FONT
+};
+
+/// The ref is the checked-out branch: its pill or name has a check icon.
+pub fn shows_check(part: &RefPart) -> bool {
+    part.look.head && part.kind == PillKind::Local
+}
+
 /// Width of a pill for `part`: text, padding, the 1 px frame, and the
 /// check and cloud icons.
 pub fn pill_width(part: &RefPart) -> f32 {
     let mut width = text_width(&part.name, MENU_PILL_TEXT_SIZE) + 2.0 * MENU_PILL_PADDING + 2.0;
-    if part.look.head && part.kind == PillKind::Local {
+    if shows_check(part) {
         width += MENU_PILL_ICON_SIZE + MENU_PILL_SPACING;
     }
     if part.look.remote {
         width += MENU_PILL_REMOTE_SIZE + MENU_PILL_SPACING;
     }
     width
+}
+
+/// Width of a ref name in the Colored style: the semibold name and the
+/// check icon of the checked-out branch (no frame, no cloud).
+pub fn colored_width(part: &RefPart) -> f32 {
+    let mut width = text_width_in(&part.name, MENU_LABEL_SIZE, MENU_REF_FONT);
+    if shows_check(part) {
+        width += MENU_PILL_ICON_SIZE + MENU_PILL_SPACING;
+    }
+    width
+}
+
+/// Width of a ref name drawn in `style`.
+fn ref_width(part: &RefPart, style: MenuRefStyle) -> f32 {
+    match style {
+        MenuRefStyle::Plain => text_width(&part.name, MENU_LABEL_SIZE),
+        MenuRefStyle::Colored => colored_width(part),
+        MenuRefStyle::Pills => pill_width(part),
+    }
 }
 
 /// The parts of a rich label as the view draws them: text parts trimmed
@@ -694,26 +733,26 @@ pub fn drawn_parts(parts: &[LabelPart]) -> Vec<(bool, LabelPart)> {
     drawn
 }
 
-/// Width of a rich label as the view draws it.
-fn parts_width(parts: &[LabelPart]) -> f32 {
+/// Width of a rich label as the view draws it in `style`.
+fn parts_width(parts: &[LabelPart], style: MenuRefStyle) -> f32 {
     drawn_parts(parts)
         .iter()
         .map(|(gap, part)| {
             let gap = if *gap { MENU_PART_GAP } else { 0.0 };
             gap + match part {
                 LabelPart::Text(text) => text_width(text, MENU_LABEL_SIZE),
-                LabelPart::Ref(part) => pill_width(part),
+                LabelPart::Ref(part) => ref_width(part, style),
             }
         })
         .sum()
 }
 
 /// Width of an item's label: plain or rich.
-fn label_width(label: &str, look: &ItemLook) -> f32 {
+fn label_width(label: &str, look: &ItemLook, style: MenuRefStyle) -> f32 {
     if look.parts.is_empty() {
         text_width(label, MENU_LABEL_SIZE)
     } else {
-        parts_width(&look.parts)
+        parts_width(&look.parts, style)
     }
 }
 
@@ -731,16 +770,22 @@ pub fn icon_column(entries: &[MenuEntry]) -> f32 {
 }
 
 /// Room an item needs: label, shortcut with its gap, and the icon column.
-fn item_width(label: &str, look: &ItemLook, shortcut: Option<&str>, icons: f32) -> f32 {
+fn item_width(
+    label: &str,
+    look: &ItemLook,
+    shortcut: Option<&str>,
+    icons: f32,
+    style: MenuRefStyle,
+) -> f32 {
     let shortcut = shortcut.map_or(0.0, |s| {
         text_width(s, MENU_SHORTCUT_SIZE) + MENU_SHORTCUT_GAP
     });
-    label_width(label, look) + shortcut + icons + MENU_ITEM_CHROME
+    label_width(label, look, style) + shortcut + icons + MENU_ITEM_CHROME
 }
 
-/// Width of a menu with `entries`: the widest item, between
-/// [`MENU_MIN_WIDTH`] and [`MENU_MAX_WIDTH`].
-pub fn menu_width(entries: &[MenuEntry]) -> f32 {
+/// Width of a menu with `entries` with ref names in `style`: the widest
+/// item, between [`MENU_MIN_WIDTH`] and [`MENU_MAX_WIDTH`].
+pub fn menu_width(entries: &[MenuEntry], style: MenuRefStyle) -> f32 {
     let icons = icon_column(entries);
     entries
         .iter()
@@ -750,9 +795,9 @@ pub fn menu_width(entries: &[MenuEntry]) -> f32 {
                 shortcut,
                 look,
                 ..
-            } => Some(item_width(label, look, shortcut.as_deref(), icons)),
+            } => Some(item_width(label, look, shortcut.as_deref(), icons, style)),
             MenuEntry::Check { label, .. } => {
-                Some(item_width(label, &ItemLook::default(), None, icons) + MENU_CHECK_WIDTH)
+                Some(item_width(label, &ItemLook::default(), None, icons, style) + MENU_CHECK_WIDTH)
             }
             MenuEntry::Separator => None,
         })
@@ -786,11 +831,12 @@ fn shorten(text: &str, fits: impl Fn(&str) -> bool) -> String {
 /// Shortens `label` with "…" until its item fits `width`.
 fn fit_label(label: &str, shortcut: Option<&str>, icons: f32, width: f32) -> String {
     let plain = ItemLook::default();
-    if item_width(label, &plain, shortcut, icons) <= width {
+    let style = MenuRefStyle::Plain;
+    if item_width(label, &plain, shortcut, icons, style) <= width {
         return label.to_owned();
     }
     shorten(label, |candidate| {
-        item_width(candidate, &plain, shortcut, icons) <= width
+        item_width(candidate, &plain, shortcut, icons, style) <= width
     })
 }
 
@@ -829,13 +875,14 @@ fn fit_parts(
     shortcut: Option<&str>,
     icons: f32,
     width: f32,
+    style: MenuRefStyle,
 ) -> Vec<LabelPart> {
     let fits = |parts: &[LabelPart]| {
         let look = ItemLook {
             parts: parts.to_vec(),
             ..ItemLook::default()
         };
-        item_width("", &look, shortcut, icons) <= width
+        item_width("", &look, shortcut, icons, style) <= width
     };
     if fits(parts) {
         return parts.to_vec();
@@ -877,11 +924,25 @@ fn fit_parts(
 }
 
 impl ContextMenu {
-    /// Menu at `position`, as wide as its longest item; items longer than
-    /// [`MENU_MAX_WIDTH`] are shortened with "…" and show their full text
-    /// as tooltip.
-    pub fn new(position: Point, mut entries: Vec<MenuEntry>) -> Self {
-        let width = menu_width(&entries);
+    /// Menu at `position` with ref names in the default style (Colored).
+    #[cfg(test)]
+    pub fn new(position: Point, entries: Vec<MenuEntry>) -> Self {
+        Self::styled(position, entries, MenuRefStyle::default())
+    }
+
+    /// Menu at `position` with ref names in `style`, as wide as its
+    /// longest item; items longer than [`MENU_MAX_WIDTH`] are shortened
+    /// with "…" and show their full text as tooltip. Plain drops the
+    /// rich labels: the plain label is what was shown before finding #64.
+    pub fn styled(position: Point, mut entries: Vec<MenuEntry>, style: MenuRefStyle) -> Self {
+        if style == MenuRefStyle::Plain {
+            for entry in &mut entries {
+                if let Some(look) = entry.look_mut() {
+                    look.parts.clear();
+                }
+            }
+        }
+        let width = menu_width(&entries, style);
         let icons = icon_column(&entries);
         for entry in &mut entries {
             if let MenuEntry::Item {
@@ -895,7 +956,7 @@ impl ContextMenu {
                 let (fitted, parts) = if look.parts.is_empty() {
                     (fit_label(label, shortcut.as_deref(), icons, width), None)
                 } else {
-                    let parts = fit_parts(&look.parts, shortcut.as_deref(), icons, width);
+                    let parts = fit_parts(&look.parts, shortcut.as_deref(), icons, width, style);
                     if parts == look.parts {
                         (label.clone(), None)
                     } else {
@@ -919,6 +980,7 @@ impl ContextMenu {
             entries,
             highlighted: None,
             width,
+            ref_style: style,
         }
     }
 
@@ -933,7 +995,7 @@ impl ContextMenu {
                 shortcut,
                 look,
                 ..
-            }) => item_width(label, look, shortcut.as_deref(), icons) <= self.width,
+            }) => item_width(label, look, shortcut.as_deref(), icons, self.ref_style) <= self.width,
             _ => true,
         }
     }

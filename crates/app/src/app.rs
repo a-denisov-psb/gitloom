@@ -1005,6 +1005,8 @@ pub enum Message {
     PruneToggled(bool),
     DeleteOrigToggled(bool),
     ToolbarLabelsToggled(bool),
+    /// Preferences → Appearance → "Names in context menus" (finding #64).
+    MenuRefStyleChosen(settings::MenuRefStyle),
     LongPathsToggled(bool),
     LongPathsLoaded(Result<Option<bool>, String>),
     /// Preferences → General "Default branch name" (M10-03).
@@ -5776,6 +5778,7 @@ impl App {
                     .unwrap_or_else(|| id.clone()),
             },
             Choice::DiffView => self.settings.diff.view_mode.label().to_owned(),
+            Choice::MenuRefStyle => self.settings.appearance.menu_ref_style.label().to_owned(),
             Choice::StashTemplate => self.settings.templates.stash_template.clone(),
             Choice::ExternalEditor => self
                 .settings
@@ -6833,8 +6836,9 @@ impl App {
     /// A context menu whose disabled entries all say why (M19-03, ADR-044
     /// amendment): an entry without a reason gets the reason why Git
     /// cannot write, if that is what blocks it.
-    /// Ref names in the labels are pills in the lane color of their
-    /// commit, like in the graph (finding #64).
+    /// Ref names in the labels take the lane color of their commit, like
+    /// in the graph, drawn in the style of "Names in context menus"
+    /// (finding #64, ADR-064).
     fn menu(&self, position: iced::Point, mut entries: Vec<MenuEntry>) -> ContextMenu {
         if let Some(view) = self.active_tab().and_then(Tab::view) {
             crate::overlay::resolve_pills(&mut entries, |name, kind| {
@@ -6855,7 +6859,7 @@ impl App {
                 &format!("Not possible while a {operation} is in progress"),
             );
         }
-        ContextMenu::new(position, entries)
+        ContextMenu::styled(position, entries, self.settings.appearance.menu_ref_style)
     }
 
     /// Shows a refusal (M19-03): a warning toast with a plain title and
@@ -7898,6 +7902,11 @@ impl App {
             }
             Message::ToolbarLabelsToggled(on) => {
                 self.settings.appearance.toolbar_labels = on;
+                return self.save_settings();
+            }
+            // Menus opened from now on use it; a setting is no undo entry.
+            Message::MenuRefStyleChosen(style) => {
+                self.settings.appearance.menu_ref_style = style;
                 return self.save_settings();
             }
             Message::LongPathsToggled(on) => {
@@ -25376,6 +25385,56 @@ pub(crate) mod tests {
     /// Finding #64: the ref pills of a menu get the lane color of the row
     /// of their commit, the color the graph pill of that row has; a ref
     /// whose commit has no row gets the fallback (no lane), no crash.
+    /// Finding #64 (update 26): "Names in context menus" applies to every
+    /// menu opened after the choice; Plain keeps the plain labels of
+    /// before finding #64 and draws no rich parts; the setting is saved
+    /// and is no undo entry.
+    #[test]
+    fn menu_ref_style_applies_to_the_next_menu() {
+        use crate::settings::MenuRefStyle;
+        let mut app = checkout_app();
+        assert_eq!(
+            app.settings.appearance.menu_ref_style,
+            MenuRefStyle::Colored
+        );
+        let open = |app: &mut App| {
+            let _ = app.update(Message::BranchContextMenu {
+                name: "topic".into(),
+                kind: git_core::RefKind::LocalBranch,
+                position: iced::Point::ORIGIN,
+            });
+            app.context_menu.take().expect("menu")
+        };
+        let colored = open(&mut app);
+        assert_eq!(colored.ref_style, MenuRefStyle::Colored);
+        let labels = |menu: &ContextMenu| -> Vec<Option<String>> {
+            menu.entries
+                .iter()
+                .map(|e| e.label().map(str::to_owned))
+                .collect()
+        };
+        let rich = |menu: &ContextMenu| {
+            menu.entries
+                .iter()
+                .any(|e| e.look().is_some_and(|l| !l.parts.is_empty()))
+        };
+        assert!(rich(&colored));
+        let undo = app.tabs[0].view().map(|v| v.undo.len());
+        for style in [MenuRefStyle::Plain, MenuRefStyle::Pills] {
+            let _ = app.update(Message::MenuRefStyleChosen(style));
+            assert_eq!(app.settings.appearance.menu_ref_style, style);
+            let menu = open(&mut app);
+            assert_eq!(menu.ref_style, style);
+            assert_eq!(
+                labels(&menu),
+                labels(&colored),
+                "{style:?}: same plain text"
+            );
+            assert_eq!(rich(&menu), style != MenuRefStyle::Plain, "{style:?}");
+        }
+        assert_eq!(app.tabs[0].view().map(|v| v.undo.len()), undo);
+    }
+
     #[test]
     fn menu_pills_take_the_lane_of_the_graph_row() {
         use crate::overlay::{LabelPart, PillKind, PillLook};
