@@ -71,8 +71,8 @@ pub use discard::{
 pub use editor::{editor_call, editor_main, EditorInput, EditorKind};
 pub use external_tools::{
     configured_tool, difftool_args, mergetool_args, parse_tool_help, run_difftool, run_mergetool,
-    set_flow_layout, set_repository_editor, tool_info, tool_shell_command, DiffTarget, ToolInfo,
-    ToolKind, ToolSelection, CUSTOM_TOOL,
+    set_flow_avoid_crossings, set_flow_layout, set_repository_editor, tool_info,
+    tool_shell_command, DiffTarget, ToolInfo, ToolKind, ToolSelection, CUSTOM_TOOL,
 };
 pub use file_at::{commit_id, file_at_commit, CommitFile};
 pub use file_history::{file_history, parse_log, tracked_files, FileHistoryEntry};
@@ -633,6 +633,13 @@ pub trait GitBackend: Send + Sync {
     /// repository config, M13-03); off by default.
     fn flow_layout(&self) -> Result<bool> {
         Ok(false)
+    }
+
+    /// The Git flow layout avoids crossing lines
+    /// (`gitloom.flowAvoidCrossings` in the repository config, finding #66);
+    /// on unless set to false.
+    fn flow_avoid_crossings(&self) -> Result<bool> {
+        Ok(true)
     }
 
     /// Operation in progress (merge, rebase, cherry-pick, revert).

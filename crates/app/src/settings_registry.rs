@@ -510,6 +510,13 @@ pub const SETTINGS: &[Setting] = &[
         F,
         &["graph", "lanes", "git flow"],
     ),
+    setting(
+        "Avoid crossing lines (experimental)",
+        C::Gitflow,
+        "Avoid crossing lines",
+        F,
+        &["graph", "lanes", "git flow", "crossings"],
+    ),
     Setting {
         label: "Diff view",
         category: None,

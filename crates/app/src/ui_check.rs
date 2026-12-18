@@ -1367,6 +1367,107 @@ mod tests {
         }
     }
 
+    /// Finding #66: a Git flow history with two long and three short
+    /// feature branches in the Gitflow layout, with "Avoid crossing lines"
+    /// off and on; Dusk and Light.
+    #[test]
+    #[ignore = "renders the UI; run with --ignored"]
+    fn ui_check_flow_avoid_crossings() {
+        let repo = crate::test_repo::TestRepo::new();
+        repo.commit("a.txt", "1\n", "v1.0");
+        repo.git(&["switch", "--quiet", "-c", "develop"]);
+        repo.commit("d.txt", "1\n", "develop work");
+        for long in ["feature/long-a", "feature/long-b"] {
+            repo.git(&["switch", "--quiet", "-c", long, "develop"]);
+            repo.commit(&format!("{long}.txt"), "1\n", &format!("start {long}"));
+        }
+        for (i, short) in ["feature/s1", "feature/s2", "feature/s3"]
+            .iter()
+            .enumerate()
+        {
+            repo.git(&["switch", "--quiet", "-c", short, "develop"]);
+            repo.commit(&format!("s{i}.txt"), "1\n", &format!("{short} 1"));
+            repo.commit(&format!("s{i}.txt"), "2\n", &format!("{short} 2"));
+            repo.git(&["switch", "--quiet", "develop"]);
+            repo.merge(short, &format!("Merge branch '{short}' into develop"));
+            repo.git(&["branch", "-D", short]);
+        }
+        for long in ["feature/long-a", "feature/long-b"] {
+            repo.git(&["switch", "--quiet", long]);
+            repo.commit(&format!("{long}.txt"), "2\n", &format!("finish {long}"));
+        }
+        let backend = git_core::GixBackend::discover(repo.path()).unwrap();
+        let mut snapshot = crate::snapshot::RepoSnapshot::load(&backend).unwrap();
+        snapshot.flow = Some(git_core::FlowConfig::defaults(&["main"]));
+        let flow = snapshot.with_flow_layout(true).unwrap();
+        let plain = flow.with_flow_avoid_crossings(false).unwrap();
+        let (before, after) = (
+            git_graph::crossings(&plain.layout),
+            git_graph::crossings(&flow.layout),
+        );
+        eprintln!(
+            "crossings {before} -> {after}, width {} -> {}",
+            plain.layout.max_width, flow.layout.max_width
+        );
+        assert!(after < before, "{before} -> {after}");
+        for theme in ["dusk", "light"] {
+            let mut app = crate::app::tests::graph_app();
+            app.settings.appearance.theme = crate::settings::ThemeChoice::theme(theme);
+            for (name, snapshot) in [("off", &plain), ("on", &flow)] {
+                app.tabs[0].view_mut().unwrap().snapshot = std::sync::Arc::new(snapshot.clone());
+                snapshot_sized(
+                    &app,
+                    &format!("flow-avoid-crossings-{name}-{theme}"),
+                    (1200.0, 620.0),
+                );
+            }
+        }
+    }
+
+    /// Preferences → Repository → Gitflow (finding #66): "Avoid crossing
+    /// lines" sits below the layout toggle, disabled without the layout.
+    #[test]
+    fn avoid_crossings_in_the_preferences() {
+        let (_repo, snapshot) = crate::snapshot::flow_tests::classic_snapshot();
+        let mut app = crate::app::tests::graph_app();
+        app.tabs[0].view_mut().unwrap().snapshot = std::sync::Arc::new(snapshot.clone());
+        let _ = app.update(Message::SettingsOpenedAt(
+            crate::settings::Category::Gitflow,
+        ));
+        // The toggle sits below the field label.
+        let click_toggle = |app: &App| {
+            // The field sits at the end of the page: scroll there first.
+            let mut sim = simulator(app);
+            let page = sim.find("Production branch").unwrap().bounds();
+            sim.point_at(iced::Point::new(page.x + 20.0, page.y));
+            let _ = sim.simulate(vec![iced::Event::Mouse(
+                iced::mouse::Event::WheelScrolled {
+                    delta: iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -5000.0 },
+                },
+            )]);
+            let found = sim.find("Avoid crossing lines").unwrap();
+            // Where it is drawn after scrolling.
+            let bounds = found.visible_bounds().unwrap();
+            sim.point_at(iced::Point::new(
+                bounds.x + 12.0,
+                bounds.y + bounds.height + 6.0 + 9.0,
+            ));
+            let _ = sim.simulate(iced_test::simulator::click());
+            sim.into_messages().collect::<Vec<Message>>()
+        };
+        // Layout off: disabled, a click sends nothing.
+        assert!(click_toggle(&app).is_empty());
+        // Layout on, the option off: a click turns it on.
+        let flow = snapshot.with_flow_layout(true).unwrap();
+        app.tabs[0].view_mut().unwrap().snapshot =
+            std::sync::Arc::new(flow.with_flow_avoid_crossings(false).unwrap());
+        let messages = click_toggle(&app);
+        assert!(
+            matches!(messages.as_slice(), [Message::FlowAvoidCrossingsSet(true)]),
+            "{messages:?}"
+        );
+    }
+
     /// Preferences → Appearance (M16-06): every theme is chosen by a
     /// click; the System lists appear only with System and offer only the
     /// themes of their base; an unknown id shows the note. Snapshots in Dark

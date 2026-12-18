@@ -484,6 +484,28 @@ fn gitflow<'a>(app: &'a App, page: &'a Page) -> Element<'a, Message> {
              branch type, also for deleted branches. Experimental: can look messy when the \
              history did not follow Git flow.",
         ));
+        // Finding #66: only with the Git flow layout on.
+        let avoid = app
+            .active_tab()
+            .and_then(crate::app::Tab::view)
+            .is_none_or(|v| v.snapshot.flow_avoid_crossings);
+        let block = app.action_block(crate::shortcuts::Shortcut::ToggleFlowAvoidCrossings);
+        let toggle = iced::widget::toggler(avoid)
+            .on_toggle_maybe(block.is_none().then_some(Message::FlowAvoidCrossingsSet))
+            .label(if avoid { "On" } else { "Off" });
+        let toggle: Element<'_, Message> = match block {
+            Some(reason) => crate::ui::panel::with_tooltip_text(toggle.into(), reason),
+            None => toggle.into(),
+        };
+        let pill = container(text("Experimental").size(11))
+            .padding([1, 6])
+            .style(theme::time_marker);
+        content = content.push(field(
+            "Avoid crossing lines",
+            row![toggle, pill].spacing(10).align_y(iced::Center).into(),
+            "In the Gitflow layout, short branches take the inner lanes and lanes that stay \
+             open longer go further out, so fewer lines cross. Requires the Gitflow layout.",
+        ));
     }
     content.into()
 }

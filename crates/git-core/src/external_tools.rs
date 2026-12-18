@@ -274,6 +274,17 @@ pub fn set_flow_layout(git: &dyn GitWriter, on: bool) -> Result<()> {
     .map(drop)
 }
 
+/// Turns "Avoid crossing lines" of the Git flow layout on or off
+/// (`gitloom.flowAvoidCrossings` in the repository config; finding #66).
+pub fn set_flow_avoid_crossings(git: &dyn GitWriter, on: bool) -> Result<()> {
+    let key = crate::identity::config_key("flowAvoidCrossings");
+    git.run(
+        &["config", "--local", &key, if on { "true" } else { "false" }],
+        RunOptions::default(),
+    )
+    .map(drop)
+}
+
 /// Sets the repository's external editor (`gitloom.externalEditor` in its
 /// config, M10-11); `None` removes it (the global setting applies).
 pub fn set_repository_editor(git: &dyn GitWriter, command: Option<&str>) -> Result<()> {

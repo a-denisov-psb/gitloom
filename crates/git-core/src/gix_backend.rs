@@ -676,6 +676,14 @@ impl GitBackend for GixBackend {
             .unwrap_or(false))
     }
 
+    fn flow_avoid_crossings(&self) -> Result<bool> {
+        let repo = self.local();
+        let config = repo.config_snapshot();
+        Ok(config
+            .boolean(crate::identity::config_key("flowAvoidCrossings").as_str())
+            .unwrap_or(true))
+    }
+
     fn commit_template_options(&self) -> Result<crate::commit_template::TemplateOptions> {
         let repo = self.local();
         let config = repo.config_snapshot();
