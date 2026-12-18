@@ -293,14 +293,44 @@ fn avoid_crossings(draft: &mut Draft, chains: &Chains) -> Result<(), Error> {
     let plain: Vec<u16> = chains.chains.iter().map(|c| c.lane).collect();
     let mut by_end: Vec<u32> = (0..chains.chains.len() as u32).collect();
     by_end.sort_unstable_by_key(|&c| chains.chains[c as usize].end);
-    let before = chains.crossings(&draft.out, &plain, &by_end);
-    if before == 0 {
+    let groups = chains.groups(&draft.starts);
+    let sections = chains.sections(&groups, draft.starts.len());
+    let before = chains.crossings(
+        &draft.out,
+        &plain,
+        &by_end,
+        &groups,
+        &sections,
+        &draft.starts,
+    );
+    if before.iter().all(|&c| c == 0) {
         return Ok(());
     }
-    let Some(lanes) = reorder(chains, &draft.starts) else {
+    let Some(reordered) = reorder(chains, &groups, &draft.starts) else {
         return Ok(());
     };
-    if chains.crossings(&draft.out, &lanes, &by_end) >= before {
+    // Sections never share a row inside their group, so each keeps the new
+    // lanes only where they have strictly fewer crossings (the crossings
+    // over lanes of other groups do not depend on the order inside a group).
+    let after = chains.crossings(
+        &draft.out,
+        &reordered,
+        &by_end,
+        &groups,
+        &sections,
+        &draft.starts,
+    );
+    let lanes: Vec<u16> = (0..plain.len())
+        .map(|c| {
+            let s = sections.ids[c] as usize;
+            if after[s] < before[s] {
+                reordered[c]
+            } else {
+                plain[c]
+            }
+        })
+        .collect();
+    if lanes == plain {
         return Ok(());
     }
 
@@ -477,7 +507,7 @@ pub fn crossings(layout: &Layout) -> usize {
             let lane = segment.lane();
             let (low, high) = (lane.min(node), lane.max(node));
             if high > low + 1 {
-                total += through.between(low, high);
+                total += through.sum(usize::from(low) + 1, usize::from(high));
             }
         }
     }
@@ -501,8 +531,8 @@ impl Fenwick {
     }
 
     /// Sum of lanes `0..lane`.
-    fn prefix(&self, lane: u16) -> i64 {
-        let mut i = usize::from(lane).min(self.0.len() - 1);
+    fn prefix(&self, lane: usize) -> i64 {
+        let mut i = lane.min(self.0.len() - 1);
         let mut sum = 0;
         while i > 0 {
             sum += self.0[i];
@@ -511,9 +541,12 @@ impl Fenwick {
         sum
     }
 
-    /// Sum of the lanes strictly between `low` and `high`.
-    fn between(&self, low: u16, high: u16) -> usize {
-        usize::try_from(self.prefix(high) - self.prefix(low + 1)).unwrap_or(0)
+    /// Sum of lanes `from..to`.
+    fn sum(&self, from: usize, to: usize) -> usize {
+        if to <= from {
+            return 0;
+        }
+        usize::try_from(self.prefix(to) - self.prefix(from)).unwrap_or(0)
     }
 }
 
@@ -525,17 +558,9 @@ impl Fenwick {
 /// that is free for its whole life. A group with a fixed range that would
 /// need more lanes keeps the default allocation. Returns the lane of every
 /// chain, or `None` if nothing changes.
-fn reorder(chains: &Chains, starts: &[usize]) -> Option<Vec<u16>> {
+fn reorder(chains: &Chains, group: &[usize], starts: &[usize]) -> Option<Vec<u16>> {
     let list = &chains.chains;
     let count = list.len();
-    let group: Vec<usize> = list
-        .iter()
-        .map(|c| {
-            starts
-                .partition_point(|&s| s <= usize::from(c.lane))
-                .saturating_sub(1)
-        })
-        .collect();
     // Chain ids grow with the opening row, so anchors always come first.
     let anchor: Vec<Option<usize>> = list
         .iter()
@@ -709,13 +734,66 @@ impl Chains {
         }
     }
 
-    /// [`crossings`] of `out` with every chain in `lanes[chain]`; `by_end`
-    /// lists the chains by their last half row.
-    fn crossings(&self, out: &Layout, lanes: &[u16], by_end: &[u32]) -> usize {
+    /// Group of every chain (by its lane in the default allocation).
+    fn groups(&self, starts: &[usize]) -> Vec<usize> {
+        self.chains
+            .iter()
+            .map(|c| {
+                starts
+                    .partition_point(|&s| s <= usize::from(c.lane))
+                    .saturating_sub(1)
+            })
+            .collect()
+    }
+
+    /// Splits every group into sections: chains that overlap in time,
+    /// directly or through other chains of the group. Sections of one
+    /// group never share a half row.
+    fn sections(&self, groups: &[usize], group_count: usize) -> Sections {
+        let mut open: Vec<Option<(u32, u32)>> = vec![None; group_count];
+        let mut ids = Vec::with_capacity(self.chains.len());
+        let mut count = 0;
+        // Chains come in the order they open.
+        for (chain, &group) in self.chains.iter().zip(groups) {
+            let id = match open.get(group).copied().flatten() {
+                Some((end, id)) if chain.start <= end => {
+                    open[group] = Some((end.max(chain.end), id));
+                    id
+                }
+                _ => {
+                    let id = count;
+                    count += 1;
+                    if let Some(slot) = open.get_mut(group) {
+                        *slot = Some((chain.end, id));
+                    }
+                    id
+                }
+            };
+            ids.push(id);
+        }
+        Sections { ids, count }
+    }
+
+    /// [`crossings`] of `out` with every chain in `lanes[chain]`, per
+    /// section of the crossed lane; `by_end` lists the chains by their last
+    /// half row. The sum is the layout's [`crossings`].
+    fn crossings(
+        &self,
+        out: &Layout,
+        lanes: &[u16],
+        by_end: &[u32],
+        groups: &[usize],
+        sections: &Sections,
+        starts: &[usize],
+    ) -> Vec<usize> {
         let lane = |chain: u32| lanes.get(chain as usize).copied().unwrap_or(0);
         let top = lanes.iter().copied().max().unwrap_or(0);
         let mut through = Fenwick::new(usize::from(top) + 1);
-        let (mut next, mut done, mut total) = (0, 0, 0);
+        // All chains passing a row in one group belong to one section: the
+        // one of the chain that started last.
+        let mut active = vec![0u32; starts.len()];
+        let mut counts = vec![0usize; sections.count as usize];
+        let (mut next, mut done) = (0, 0);
         for (row, &node) in self.nodes.iter().enumerate() {
             // A chain passes through row r if it occupies both of its halves.
             let row = row as u32;
@@ -735,22 +813,42 @@ impl Chains {
                 }
                 if chain.start.div_ceil(2) < chain.end.div_ceil(2) {
                     through.add(lane(next as u32), 1);
+                    active[groups[next]] = sections.ids[next];
                 }
                 next += 1;
             }
-            let node = lane(node);
+            let node = usize::from(lane(node));
             let first = out.curve_start[row as usize] as usize;
             let last = out.curve_start[row as usize + 1] as usize;
             for &chain in &self.curves[first..last] {
-                let other = lane(chain);
+                let other = usize::from(lane(chain));
                 let (low, high) = (other.min(node), other.max(node));
-                if high > low + 1 {
-                    total += through.between(low, high);
+                if high <= low + 1 {
+                    continue;
+                }
+                // Lanes low + 1 ..= high - 1, group by group.
+                let mut group = starts.partition_point(|&s| s <= low + 1).saturating_sub(1);
+                while let Some(&start) = starts.get(group) {
+                    if start >= high {
+                        break;
+                    }
+                    let end = starts.get(group + 1).copied().unwrap_or(usize::MAX);
+                    let crossed = through.sum(start.max(low + 1), end.min(high));
+                    if let (true, Some(&section)) = (crossed > 0, active.get(group)) {
+                        counts[section as usize] += crossed;
+                    }
+                    group += 1;
                 }
             }
         }
-        total
+        counts
     }
+}
+
+/// Section of every chain ([`Chains::sections`]).
+struct Sections {
+    ids: Vec<u32>,
+    count: u32,
 }
 
 #[derive(Debug)]
@@ -1522,21 +1620,128 @@ mod tests {
             let spread = 1 + rng.below(12);
             let commits = random_history(&mut rng, count, spread, true);
             let order = topo_order(&commits).unwrap().order;
+            let groups = rng.below(4);
+            let hints: Vec<Option<LaneHint>> = (0..count)
+                .map(|_| {
+                    let group = rng.below(groups + 1);
+                    (group < groups).then_some(LaneHint {
+                        group: group as u16,
+                        color: ColorId(0),
+                    })
+                })
+                .collect();
             let options = LayoutOptions {
                 wip: (round % 2 == 0).then_some(Wip {
                     head: Some(order[0]),
                 }),
                 ..LayoutOptions::default()
             };
-            let draft = run(&commits, &order, &options, &[], vec![0], true).unwrap();
+            let hints = if groups > 0 { &hints[..] } else { &[] };
+            let starts = vec![0; groups as usize + 1];
+            let first = run(&commits, &order, &options, hints, starts, false).unwrap();
+            let draft = run(&commits, &order, &options, hints, first.starts, true).unwrap();
             let chains = draft.chains.as_ref().unwrap();
             let lanes: Vec<u16> = chains.chains.iter().map(|c| c.lane).collect();
             let mut by_end: Vec<u32> = (0..lanes.len() as u32).collect();
             by_end.sort_unstable_by_key(|&c| chains.chains[c as usize].end);
-            let counted = chains.crossings(&draft.out, &lanes, &by_end);
+            let groups = chains.groups(&draft.starts);
+            let sections = chains.sections(&groups, draft.starts.len());
+            let counted: usize = chains
+                .crossings(
+                    &draft.out,
+                    &lanes,
+                    &by_end,
+                    &groups,
+                    &sections,
+                    &draft.starts,
+                )
+                .iter()
+                .sum();
             let layout = finish(draft.out, draft.spans);
             assert_eq!(counted, crossings(&layout), "round {round}");
         }
+    }
+
+    /// The maintainer's screenshot (finding #66): in the feature group, the
+    /// red branch opens below the orange one and both end in the same fork
+    /// commit of develop. Newer commits on top form a part where the
+    /// reordering alone is worse; each part keeps its own better order.
+    #[test]
+    fn each_section_keeps_its_better_order() {
+        // Older part: develop (group 0) and two feature branches (group 1).
+        let older: &[(&[u32], u16)] = &[
+            (&[], 0),     // 0 develop: fork point
+            (&[0], 1),    // 1 red
+            (&[1], 1),    // 2 red
+            (&[0], 1),    // 3 orange
+            (&[3], 1),    // 4 orange
+            (&[4], 1),    // 5 orange
+            (&[2], 1),    // 6 red
+            (&[0, 6], 0), // 7 develop: merge red
+            (&[5], 1),    // 8 orange
+            (&[7, 8], 0), // 9 develop: merge orange
+        ];
+        // Newer part, found by a search: the reordering alone has 9
+        // crossings instead of 6 here. Its root continues develop.
+        let newer: &[(&[u32], u16)] = &[
+            (&[], 0),
+            (&[0], 1),
+            (&[0], 1),
+            (&[0, 2], 1),
+            (&[0], 1),
+            (&[3], 1),
+            (&[2], 0),
+            (&[4, 3], 0),
+            (&[6], 0),
+            (&[6], 1),
+            (&[6, 8], 0),
+            (&[8], 1),
+            (&[10], 0),
+            (&[9], 0),
+            (&[12, 10], 0),
+        ];
+        let lay = |parts: &[&[(&[u32], u16)]], avoid_crossings: bool| {
+            let mut spec: Vec<(Vec<u32>, i64)> = Vec::new();
+            let mut hints = Vec::new();
+            for part in parts {
+                let base = spec.len() as u32;
+                for (parents, group) in part.iter() {
+                    let mut parents: Vec<u32> = parents.iter().map(|p| p + base).collect();
+                    if parents.is_empty() && base > 0 {
+                        parents.push(base - 1);
+                    }
+                    spec.push((parents, spec.len() as i64));
+                    hints.push(Some(LaneHint {
+                        group: *group,
+                        color: ColorId(u32::from(*group)),
+                    }));
+                }
+            }
+            let spec: Vec<(&[u32], i64)> = spec.iter().map(|(p, t)| (&p[..], *t)).collect();
+            let commits = history(&spec);
+            let order = topo_order(&commits).unwrap().order;
+            let options = LayoutOptions {
+                hints: Some(LaneHints { commits: &hints }),
+                avoid_crossings,
+                ..LayoutOptions::default()
+            };
+            let layout = layout_with(&commits, &order, &options).unwrap();
+            verify_hinted(&commits, &order, &layout);
+            (crossings(&layout), render(&layout, false))
+        };
+        // Alone, the screenshot part loses its only crossing.
+        assert_eq!(lay(&[older], false).0, 1);
+        let (alone, rendered) = lay(&[older], true);
+        assert_eq!(alone, 0, "{rendered}");
+        // Red inside (lane 1), orange outside (lane 2).
+        assert!(
+            rendered.lines().nth(3).unwrap().starts_with("| * |"),
+            "{rendered}"
+        );
+        // Together with the newer part it still does.
+        let (before, _) = lay(&[older, newer], false);
+        let (after, rendered) = lay(&[older, newer], true);
+        assert_eq!((before, after), (8, 7), "{rendered}");
     }
 
     #[test]
