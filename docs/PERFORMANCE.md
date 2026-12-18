@@ -182,6 +182,18 @@ Release build in the Linux container (2026-11-12), `cargo test --release -p git-
 
 Switching the layout lays out the loaded history again in the background (no reload); the classification runs on the filtered history when branches are hidden.
 
+## Finding #66: Avoid crossing lines
+
+Release build in the Linux container (2026-12-18), `cargo test --release -p git-graph -- --ignored --nocapture --test-threads 1` (`timing_100k_commits`, `flow_perf`); the benchmark `cargo bench -p git-graph` has the case "layout with 4 lane groups, avoiding crossings".
+
+| History (100 000 commits) | Without the option | With the option | Factor |
+|---|---|---|---|
+| Generated Git flow history (as in M13-05; no crossings, so nothing is reordered) | **11.6 ms** (5 lanes) | **14.1 ms** (5 lanes) | 1.2× |
+| Random history, four lane groups plus unhinted commits | **55 ms** (59 lanes, 613 906 crossings) | **126 ms** (59 lanes, 589 400 crossings) | 2.3× |
+| Random history, no groups (the app never uses the option without the Gitflow layout) | **18 ms** (31 lanes, 321 759 crossings) | **68 ms** (31 lanes, 254 555 crossings) | 3.8× |
+
+The extra time is the lane lifetime bookkeeping during the pass, the re-placement of every lane (a search for a lane that is free for its whole life) and two crossing counts. It runs in the background like every layout (load, layout switch, filter), never on the UI thread. The default layout is unchanged (same code path, nothing recorded).
+
 ## Memory breakdown (rust-lang/rust)
 
 | Part | Size |

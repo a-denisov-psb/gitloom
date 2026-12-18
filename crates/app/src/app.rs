@@ -1285,6 +1285,14 @@ pub enum Message {
         tab: TabId,
         result: Result<Arc<RepoSnapshot>, String>,
     },
+    /// "Avoid crossing lines" of the Git flow layout on or off (finding
+    /// #66): stored in the repository config, laid out again in the
+    /// background like the Git flow layout.
+    FlowAvoidCrossingsSet(bool),
+    FlowAvoidCrossingsApplied {
+        tab: TabId,
+        result: Result<Arc<RepoSnapshot>, String>,
+    },
     /// "Don't show again" on the WSL notice of this repository (M12-14).
     WslNoticeDismissed(PathBuf),
     /// "Trust this repository…" for Git's path of a repository it refuses
@@ -3814,6 +3822,13 @@ impl App {
                     .is_some_and(|v| v.snapshot.flow_layout);
                 return self.update(Message::FlowLayoutSet(!on));
             }
+            Shortcut::ToggleFlowAvoidCrossings => {
+                let on = self
+                    .active_tab()
+                    .and_then(Tab::view)
+                    .is_some_and(|v| v.snapshot.flow_avoid_crossings);
+                return self.update(Message::FlowAvoidCrossingsSet(!on));
+            }
             Shortcut::Confirm => {
                 if let Some(modal) = self.modal.take() {
                     if let Some(message) = modal.default_action() {
@@ -5478,6 +5493,12 @@ impl App {
             let view = self.active_tab().and_then(Tab::view)?;
             if view.snapshot.flow.is_none() {
                 return Some("Initialize Gitflow first".to_owned());
+            }
+        }
+        if id == Shortcut::ToggleFlowAvoidCrossings {
+            let view = self.active_tab().and_then(Tab::view)?;
+            if !view.snapshot.flow_layout {
+                return Some(FLOW_LAYOUT_REQUIRED.to_owned());
             }
         }
         if let Shortcut::ConflictStep { .. } = id {
@@ -7437,6 +7458,25 @@ impl App {
                             look: Default::default(),
                         },
                     });
+                    // Finding #66: only with the Git flow layout on.
+                    let avoid = view.snapshot.flow_avoid_crossings;
+                    entries.push(
+                        match self.action_block(Shortcut::ToggleFlowAvoidCrossings) {
+                            None => MenuEntry::check(
+                                AVOID_CROSSINGS_LABEL,
+                                avoid,
+                                Message::FlowAvoidCrossingsSet(!avoid),
+                            ),
+                            Some(reason) => MenuEntry::Item {
+                                label: AVOID_CROSSINGS_LABEL.into(),
+                                shortcut: None,
+                                enabled: false,
+                                message: Box::new(Message::FlowAvoidCrossingsSet(!avoid)),
+                                hint: Some(reason),
+                                look: Default::default(),
+                            },
+                        },
+                    );
                 }
                 self.context_menu = Some(self.menu(position, entries));
             }
@@ -10615,6 +10655,41 @@ impl App {
                 Err(error) => {
                     self.toasts.push(crate::toast::Toast::git_error(
                         "Could not change the Gitflow layout",
+                        error,
+                    ));
+                }
+            },
+            Message::FlowAvoidCrossingsSet(on) => {
+                if let Some(reason) = self.action_block(Shortcut::ToggleFlowAvoidCrossings) {
+                    self.refuse(NOT_POSSIBLE, reason);
+                    return Task::none();
+                }
+                let Some(tab) = self.active_tab().map(|t| t.id) else {
+                    return Task::none();
+                };
+                let Some(view) = self.active_tab().and_then(Tab::view) else {
+                    return Task::none();
+                };
+                let writer = Arc::clone(&view.writer);
+                let snapshot = Arc::clone(&view.snapshot);
+                return Task::perform(
+                    blocking(move || {
+                        git_core::set_flow_avoid_crossings(writer.as_ref(), on)
+                            .map_err(|e| e.to_string())?;
+                        snapshot.with_flow_avoid_crossings(on).map(Arc::new)
+                    }),
+                    move |result| Message::FlowAvoidCrossingsApplied { tab, result },
+                );
+            }
+            Message::FlowAvoidCrossingsApplied { tab, result } => match result {
+                Ok(snapshot) => {
+                    if let Some(view) = self.tab_mut(tab).and_then(Tab::view_mut) {
+                        view.apply_snapshot(snapshot);
+                    }
+                }
+                Err(error) => {
+                    self.toasts.push(crate::toast::Toast::git_error(
+                        "Could not change Avoid crossing lines",
                         error,
                     ));
                 }
@@ -14276,6 +14351,12 @@ pub fn commit_editor_entry(
 /// Title of a warning for an action that cannot run now (M19-03).
 pub const NOT_POSSIBLE: &str = "Not possible right now";
 
+/// Label of "Avoid crossing lines" in menus and the Preferences (finding #66).
+pub const AVOID_CROSSINGS_LABEL: &str = "Avoid crossing lines (experimental)";
+
+/// Why "Avoid crossing lines" is disabled without the Git flow layout.
+pub const FLOW_LAYOUT_REQUIRED: &str = "Requires the Gitflow layout";
+
 /// Gives every disabled entry without a reason `reason` (M19-03).
 pub fn explain_disabled(entries: &mut [MenuEntry], reason: &str) {
     for entry in entries {
@@ -15679,7 +15760,10 @@ pub(crate) mod tests {
             .filter(|a| {
                 !matches!(
                     a.id,
-                    Shortcut::FlowStart(_) | Shortcut::FlowFinish | Shortcut::ToggleFlowLayout
+                    Shortcut::FlowStart(_)
+                        | Shortcut::FlowFinish
+                        | Shortcut::ToggleFlowLayout
+                        | Shortcut::ToggleFlowAvoidCrossings
                 )
             })
             // The external editor needs one in the settings (M8-08).
@@ -21410,6 +21494,101 @@ pub(crate) mod tests {
         // The palette entry is listed and enabled.
         let _ = app.update(checked(Shortcut::CommandPalette, false));
         assert!(palette_labels(&app).contains(&"Toggle Gitflow layout (experimental)".to_owned()));
+    }
+
+    #[test]
+    fn flow_avoid_crossings_entry_points() {
+        let label = "Avoid crossing lines (experimental)";
+        let avoid_entry = |app: &mut App| {
+            let _ = app.update(Message::GraphColumnMenu(iced::Point::ORIGIN));
+            let menu = app.context_menu.take().unwrap();
+            menu.entries
+                .into_iter()
+                .find(|e| match e {
+                    MenuEntry::Item { label: l, .. } | MenuEntry::Check { label: l, .. } => {
+                        l == label
+                    }
+                    _ => false,
+                })
+                .unwrap()
+        };
+        // Without Git flow, and with Git flow but the default layout: every
+        // entry is disabled with the reason.
+        let mut app = graph_app();
+        let (_repo, snapshot) = crate::snapshot::flow_tests::classic_snapshot();
+        for flow in [None, snapshot.flow.clone()] {
+            let mut plain = snapshot.clone();
+            plain.flow = flow;
+            app.tabs[0].view_mut().unwrap().snapshot = Arc::new(plain);
+            assert_eq!(
+                app.action_block(Shortcut::ToggleFlowAvoidCrossings)
+                    .as_deref(),
+                Some("Requires the Gitflow layout")
+            );
+            let _ = app.update(checked(Shortcut::ToggleFlowAvoidCrossings, false));
+            assert_eq!(toast_text(&app), "Requires the Gitflow layout");
+            let _ = app.update(Message::FlowAvoidCrossingsSet(false));
+            assert_eq!(toast_text(&app), "Requires the Gitflow layout");
+            assert!(matches!(avoid_entry(&mut app),
+                MenuEntry::Item { enabled: false, hint: Some(h), .. }
+                    if h == "Requires the Gitflow layout"));
+        }
+        // With the Git flow layout: a check entry (on by default) below the
+        // layout's entry; the applied snapshot replaces the old one.
+        let tab = app.tabs[0].id;
+        let flow = snapshot.with_flow_layout(true).unwrap();
+        app.tabs[0].view_mut().unwrap().snapshot = Arc::new(flow.clone());
+        assert_eq!(app.action_block(Shortcut::ToggleFlowAvoidCrossings), None);
+        assert!(matches!(avoid_entry(&mut app),
+            MenuEntry::Check { checked: true, message, .. }
+                if matches!(*message, Message::FlowAvoidCrossingsSet(false))));
+        let _ = app.update(Message::GraphColumnMenu(iced::Point::ORIGIN));
+        let labels: Vec<String> = app
+            .context_menu
+            .take()
+            .unwrap()
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item { label, .. } | MenuEntry::Check { label, .. } => {
+                    Some(label.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        let layout_at = labels
+            .iter()
+            .position(|l| l == "Gitflow layout (experimental)")
+            .unwrap();
+        assert_eq!(labels.get(layout_at + 1).map(String::as_str), Some(label));
+        let _ = app.update(Message::FlowAvoidCrossingsApplied {
+            tab,
+            result: Ok(Arc::new(flow.with_flow_avoid_crossings(false).unwrap())),
+        });
+        let view = app.tabs[0].view().unwrap();
+        assert!(!view.snapshot.flow_avoid_crossings && view.snapshot.flow_layout);
+        assert!(matches!(avoid_entry(&mut app),
+            MenuEntry::Check { checked: false, message, .. }
+                if matches!(*message, Message::FlowAvoidCrossingsSet(true))));
+        // A failed write keeps the snapshot and shows the error.
+        let _ = app.update(Message::FlowAvoidCrossingsApplied {
+            tab,
+            result: Err("locked".into()),
+        });
+        assert!(!app.tabs[0].view().unwrap().snapshot.flow_avoid_crossings);
+        assert!(app
+            .toasts
+            .list
+            .iter()
+            .any(|t| t.title == "Could not change Avoid crossing lines"));
+        // The palette lists it; Preferences search finds it on the Gitflow page.
+        let _ = app.update(checked(Shortcut::CommandPalette, false));
+        assert!(
+            palette_labels(&app).contains(&"Toggle Avoid crossing lines (experimental)".to_owned())
+        );
+        assert!(crate::settings_registry::SETTINGS
+            .iter()
+            .any(|s| s.label == label && s.category == Some(crate::settings::Category::Gitflow)));
     }
 
     #[test]

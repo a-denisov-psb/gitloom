@@ -75,6 +75,9 @@ pub struct RepoSnapshot {
     pub applied_filter: crate::ref_filter::RefFilter,
     /// The Git flow layout is on (M13-02): lanes grouped by branch type.
     pub flow_layout: bool,
+    /// The Git flow layout avoids crossing lines (finding #66); stored per
+    /// repository, on by default, used only while `flow_layout` is on.
+    pub flow_avoid_crossings: bool,
     /// Lane groups and colors of the Git flow layout, kept for re-layouts
     /// (WIP row appears or disappears).
     flow_hints: Option<Arc<Vec<Option<git_graph::LaneHint>>>>,
@@ -166,6 +169,8 @@ impl RepoSnapshot {
             .map_err(|e| e.to_string())?;
         snapshot.repo_editor = backend.external_editor().map_err(|e| e.to_string())?;
         // The Git flow layout stored per repository (M13-03).
+        snapshot.flow_avoid_crossings =
+            backend.flow_avoid_crossings().map_err(|e| e.to_string())?;
         if backend.flow_layout().map_err(|e| e.to_string())? {
             snapshot = snapshot.with_flow_layout(true)?;
         }
@@ -251,6 +256,7 @@ impl RepoSnapshot {
             wip,
             dashed: &dashed,
             hints: None,
+            avoid_crossings: false,
         };
         let layout = git_graph::layout_with(&graph, &order, &options).map_err(|e| e.to_string())?;
 
@@ -305,6 +311,7 @@ impl RepoSnapshot {
             unfiltered: None,
             applied_filter: Default::default(),
             flow_layout: false,
+            flow_avoid_crossings: true,
             flow_hints: None,
             flow_types: None,
         })
@@ -328,6 +335,20 @@ impl RepoSnapshot {
             flow_types: types,
             ..self.clone()
         })
+    }
+
+    /// The same history with "Avoid crossing lines" of the Git flow layout
+    /// set to `on` (finding #66); the layout is recomputed only while the
+    /// Git flow layout is on. No history is reloaded.
+    pub fn with_flow_avoid_crossings(&self, on: bool) -> Result<Self, String> {
+        let mut next = Self {
+            flow_avoid_crossings: on,
+            ..self.clone()
+        };
+        if self.flow_layout && on != self.flow_avoid_crossings {
+            next.layout = Arc::new(next.compute_layout(next.has_wip, next.flow_hints.as_deref())?);
+        }
+        Ok(next)
     }
 
     /// Git flow segment of the commit at `index` while the layout is on.
@@ -375,6 +396,7 @@ impl RepoSnapshot {
             }),
             dashed: &self.graph.dashed,
             hints: hints.map(|h| git_graph::LaneHints { commits: h }),
+            avoid_crossings: hints.is_some() && self.flow_avoid_crossings,
         };
         git_graph::layout_with(&self.graph.commits, &self.graph.order, &options)
             .map_err(|e| e.to_string())
@@ -467,6 +489,7 @@ impl RepoSnapshot {
                 applied_filter: Default::default(),
                 ..base
             };
+            let whole = whole.with_flow_avoid_crossings(self.flow_avoid_crossings)?;
             if whole.flow_layout != self.flow_layout {
                 return whole.with_flow_layout(self.flow_layout);
             }
@@ -533,6 +556,7 @@ impl RepoSnapshot {
         filtered.repo_editor = base.repo_editor.clone();
         filtered.unfiltered = Some(Arc::new(base));
         filtered.applied_filter = filter.clone();
+        filtered.flow_avoid_crossings = self.flow_avoid_crossings;
         // Hidden branches are left out before classifying (M13).
         if self.flow_layout {
             filtered = filtered.with_flow_layout(true)?;
@@ -1963,6 +1987,86 @@ pub(crate) mod flow_tests {
         assert!(load().flow_layout);
         git_core::set_flow_layout(&git, false).unwrap();
         assert!(!load().flow_layout);
+    }
+
+    #[test]
+    fn flow_avoid_crossings_is_stored_in_the_repository() {
+        let (repo, _) = classic_snapshot();
+        let git = git_core::CliBackend::new(repo.path());
+        git_core::flow::write(&git, &git_core::FlowConfig::defaults(&["main"])).unwrap();
+        git_core::set_flow_layout(&git, true).unwrap();
+        let load = || {
+            let backend = git_core::GixBackend::discover(repo.path()).unwrap();
+            super::RepoSnapshot::load(&backend).unwrap()
+        };
+        assert!(load().flow_avoid_crossings, "on while not set");
+        git_core::set_flow_avoid_crossings(&git, false).unwrap();
+        let off = load();
+        assert!(!off.flow_avoid_crossings && off.flow_layout);
+        assert_eq!(*off.layout, layout_of(&off, false));
+        git_core::set_flow_avoid_crossings(&git, true).unwrap();
+        let on = load();
+        assert!(on.flow_avoid_crossings);
+        assert_eq!(*on.layout, layout_of(&on, true));
+    }
+
+    /// Layout of `snapshot`'s history with its Git flow hints.
+    fn layout_of(snapshot: &super::RepoSnapshot, avoid_crossings: bool) -> git_graph::Layout {
+        let options = git_graph::LayoutOptions {
+            wip: snapshot.has_wip.then_some(git_graph::Wip {
+                head: snapshot.graph.head,
+            }),
+            dashed: &snapshot.graph.dashed,
+            hints: snapshot
+                .flow_hints
+                .as_deref()
+                .map(|h| git_graph::LaneHints { commits: h }),
+            avoid_crossings,
+        };
+        git_graph::layout_with(&snapshot.graph.commits, &snapshot.graph.order, &options).unwrap()
+    }
+
+    #[test]
+    fn avoid_crossings_applies_only_to_the_flow_layout() {
+        let (_repo, snapshot) = classic_snapshot();
+        assert!(snapshot.flow_avoid_crossings, "on by default");
+        // Without the Git flow layout only the setting changes.
+        let plain = snapshot.with_flow_avoid_crossings(false).unwrap();
+        assert!(!plain.flow_avoid_crossings);
+        assert_eq!(plain.layout, snapshot.layout);
+        // The Git flow layout uses it, also after switching it on later,
+        // with a WIP row and with a branch filter.
+        let flow = plain.with_flow_layout(true).unwrap();
+        assert_eq!(*flow.layout, layout_of(&flow, false));
+        let flow = flow.with_flow_avoid_crossings(true).unwrap();
+        assert!(flow.flow_avoid_crossings);
+        assert_eq!(*flow.layout, layout_of(&flow, true));
+        let wip = flow
+            .with_flow_avoid_crossings(false)
+            .unwrap()
+            .with_working_tree(git_core::WorkingTree {
+                unstaged: vec![git_core::FileChange {
+                    path: "x".into(),
+                    kind: git_core::ChangeKind::Modified,
+                    old_path: None,
+                }],
+                staged: Vec::new(),
+            })
+            .unwrap();
+        assert!(wip.has_wip && !wip.flow_avoid_crossings);
+        assert_eq!(*wip.layout, layout_of(&wip, false));
+        let mut filter = crate::ref_filter::RefFilter::default();
+        filter.hidden.insert("refs/heads/develop".to_owned());
+        let filtered = wip.with_filter(&filter).unwrap();
+        assert!(!filtered.flow_avoid_crossings && filtered.flow_layout);
+        assert_eq!(*filtered.layout, layout_of(&filtered, false));
+        let whole = filtered
+            .with_flow_avoid_crossings(true)
+            .unwrap()
+            .with_filter(&Default::default())
+            .unwrap();
+        assert!(whole.flow_avoid_crossings && whole.flow_layout);
+        assert_eq!(*whole.layout, layout_of(&whole, true));
     }
 
     #[test]

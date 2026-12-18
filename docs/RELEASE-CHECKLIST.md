@@ -395,6 +395,16 @@ Finding #61. The GitKraken item is in section 8 (not blocking).
 - [ ] Context menus (also "Pills" style) look as before.
 - [ ] Zoom 125 % and 150 %: the ring is not cut off by the row.
 
+## 7zc. Avoid crossing lines in the Gitflow layout (finding #66) (Windows required, Linux checked in CI)
+
+- [ ] Without the Gitflow layout the graph looks exactly as before; "Avoid crossing lines" is disabled with the reason "Requires the Gitflow layout" in the gear menu, in Preferences → Repository → Gitflow and in the command palette.
+- [ ] With the Gitflow layout on, the option is on by default; turning it off and on again redraws the graph without reloading the history.
+- [ ] On a Git flow repository with several feature branches open at the same time: with the option on, short branches lie inside and longer ones outside; fork and merge arcs cross fewer lines than with it off.
+- [ ] Every commit and every edge is still there (compare the commit count and a few merges with the option on and off).
+- [ ] The Graph column is not much wider than before; narrowing it still shows the overflow slot correctly.
+- [ ] The choice is remembered per repository (close and reopen the tab, another repository keeps its own setting).
+- [ ] Scrolling a long history stays smooth.
+
 ## 8. GitKraken verification (answers adjust code or UX-PARITY)
 
 Compare in a current GitKraken and write the answer next to each item:

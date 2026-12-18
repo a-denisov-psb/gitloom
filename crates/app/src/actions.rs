@@ -117,6 +117,8 @@ pub enum ActionId {
     FlowFinish,
     /// The graph in the Git flow layout, on or off (M13-03).
     ToggleFlowLayout,
+    /// "Avoid crossing lines" of the Git flow layout (finding #66).
+    ToggleFlowAvoidCrossings,
     /// Palette list of languages for the file in the center (ADR-057);
     /// no shortcut.
     SelectLanguage,
@@ -795,6 +797,13 @@ fn table() -> Vec<Action> {
         Global,
         &[],
     );
+    add(
+        A::ToggleFlowAvoidCrossings,
+        "Toggle Avoid crossing lines (experimental)",
+        Interface,
+        Global,
+        &[],
+    );
     for kind in git_core::FlowKind::ALL {
         add(
             A::FlowStart(kind),
@@ -977,6 +986,7 @@ fn table() -> Vec<Action> {
                 | A::FlowStart(_)
                 | A::FlowFinish
                 | A::ToggleFlowLayout
+                | A::ToggleFlowAvoidCrossings
         ) {
             action.requires = Requires::Repository;
         }

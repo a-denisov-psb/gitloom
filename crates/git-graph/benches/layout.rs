@@ -83,6 +83,13 @@ fn bench(c: &mut Criterion) {
     group.bench_function("layout with 4 lane groups", |b| {
         b.iter(|| layout_with(&commits, &order, &options).unwrap())
     });
+    let avoiding = LayoutOptions {
+        avoid_crossings: true,
+        ..options.clone()
+    };
+    group.bench_function("layout with 4 lane groups, avoiding crossings", |b| {
+        b.iter(|| layout_with(&commits, &order, &avoiding).unwrap())
+    });
     group.bench_function("topo_order + layout", |b| {
         b.iter(|| {
             let order = topo_order(&commits).unwrap().order;

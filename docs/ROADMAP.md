@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7zb); 1.0.0 is released from `develop` when the maintainer asks.
+**Final check and release 1.0.0 (M6-13, M6-15; ADR-042)** → [`milestones/M6-release-readiness.md`](milestones/M6-release-readiness.md): the maintainer runs `docs/RELEASE-CHECKLIST.md` (sections 1 … 8, including 7 … 7zc); 1.0.0 is released from `develop` when the maintainer asks.
 
 Single release line (ADR-042): everything from M7 on ships with **1.0.0**. Milestones end without a release; Claude Code continues with the next planned milestone. 1.0.0 (M6-15) is released from `develop` after M20 and the maintainer's full run of `docs/RELEASE-CHECKLIST.md`, only when the maintainer asks.
 
@@ -154,6 +154,8 @@ Files of a commit and entries of the file history open in the external editor in
 Preferences → External tools has no hard-coded editor and tool presets any more: the user builds a list of tools (name plus commands for opening, diffing and merging) and picks one entry for each purpose, and a fresh installation has exactly one entry, VS Code, which can be edited, deleted and restored. Details: [`milestones/M20-tool-list.md`](milestones/M20-tool-list.md).
 
 Finding #58 (planning update 19, branch `fix/edit-exclusive-commits`, on `develop`): message and author of a commit can only be changed when no other local branch and no tag contains it (`EditBlock::SharedWith`, ADR-051 amendment); the notes "<ref> keeps the old commit" are gone; a stash whose base commit is no longer in the history is drawn without a line. Checklist 7u.
+
+Finding #66 (planning update 28, branch `feature/flow-avoid-crossings`, on `develop`): in the Gitflow layout, lanes that stay open longer lie further out than lanes that end sooner, so the fork and merge arcs of short branches no longer cross them. Per-repository option "Avoid crossing lines" (`gitloom.flowAvoidCrossings`, default on, only with the Gitflow layout); `git-graph` assigns lanes with lookahead (`LayoutOptions::avoid_crossings`, `crossings()` as metric); the default layout is unchanged. ADR-066, checklist 7zc.
 
 Finding #65 (planning updates 27 and 28, branches `feature/head-highlight` and `fix/head-highlight-halo`, on `develop`): the checked-out branch is easy to find in the graph. The HEAD commit's node (initials, avatar, merge point, detached HEAD) has a halo ring in the lane color, as wide as the branch lines (`LINE_WIDTH`), with a 2.5 px gap, mixed towards the text color until it has 3:1 on the graph, the selected and the hovered row; stash nodes and the WIP row never have one. The pill keeps its normal look (the solid, bold pill of update 27 was dropped in update 28). Graph and theme preview only; context menus unchanged. ADR-065, checklist 7zb.
 

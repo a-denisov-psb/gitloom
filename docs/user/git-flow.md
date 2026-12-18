@@ -50,6 +50,8 @@ A hotfix finished while a release branch exists is merged into the development b
 
 With Git flow initialized, the graph can be drawn like the classic Git flow diagram: **production** at the left, then **hotfix**, **release**, **development** and the **features** at the right, one color per branch type (green, cyan, blue, violet; features in pink, red, orange and yellow, one per branch). The layout is experimental: it can look messy when the history did not follow Git flow. Turn it on in the gear menu above the graph (**Gitflow layout (experimental)**), with "Toggle Gitflow layout (experimental)" in the command palette, or in Preferences → Repository → Gitflow; the choice is stored in the repository (`gitloom.flowLayout`). Without Git flow the entries are disabled ("Initialize Gitflow first").
 
+**Avoid crossing lines (experimental)**, on by default: lanes that stay open longer lie further out and short branches take the inner lanes, so the lines where a short branch forks off and is merged back do not cross longer lanes. Every lane keeps its column, and colors and the order of the branch types stay the same; the graph may get a little wider. Turn it off in the gear menu above the graph, with "Toggle Avoid crossing lines (experimental)" in the command palette, or in Preferences → Repository → Gitflow; the choice is stored in the repository (`gitloom.flowAvoidCrossings`). It only works with the Gitflow layout: otherwise the entries are disabled ("Requires the Gitflow layout").
+
 How a commit gets its type:
 
 1. The first-parent chains of the production and the development branch are production and development (production wins where both meet).
